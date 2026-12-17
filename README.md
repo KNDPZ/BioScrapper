@@ -8,6 +8,9 @@ An independent, self-hosted artist information bank with a WebUI, persistent gal
 - WebUI can override the WASP server URL and trigger a fresh read-only scan.
 - Discovers unique artists from the WASP public catalogue once per revision; does **not** rescan audio folders.
 - Queues artist gallery collection automatically; stores at most **50 images per artist** by default.
+- **Overview** shows the active artist scrape, catalogue discovery state, and paginated waiting queue.
+- **Completed Artists** lists scraped artists, saved photo counts, and links to their galleries.
+- Manual **Collect images** requests jump to the top of the waiting queue (newest first); in-progress downloads are allowed to finish safely.
 - Runs one collection job at a time with rate limits; respects access denials and robots policies.
 - Stores image files, metadata, and the SQLite database beneath a dedicated `/download` mount.
 - Search artists, correct an automatically matched identity, and pin an exact gallery URL.
@@ -19,7 +22,7 @@ An independent, self-hosted artist information bank with a WebUI, persistent gal
 1. Create a repository named `BioScrapper` in your GitHub account and upload this folder's contents to its root.
 2. Push to `main`. The included workflow tests and publishes `ghcr.io/kndpz/bioscrapper:latest` if successful.
 3. Make the resulting package **Public** in the repository owner's GitHub Packages settings, or authenticate Portainer to GHCR.
-4. In Portainer, create a stack using `PORTAINER-STACK.yml` or `docker-compose.yml`. Change the host-side `/DATA/AppData/bioscrapper/download` path to your desired drive/folder.
+4. In Portainer, create a stack using `PORTAINER-STACK.yml` or `docker-compose.yml`. Set the **stack variable** `BIOSCRAPPER_DOWNLOAD_HOST` to your real host folder, for example `/media/250/BioScrapper`. Both compose files use that variable and default to `/DATA/AppData/bioscrapper/download` when unspecified.
 5. Ensure this host folder is writable by container **UID/GID 10001**, and deploy the stack.
 6. Visit `http://YOUR_DOCKER_IP:8787`. The auto-generated first-run password appears once in the container logs. Optionally set `BIOSCRAPPER_ADMIN_PASSWORD` before first boot.
 7. After signing in, open **Connections & Settings → Administrator password** to change the generated password. Enter the current password, a new password of at least 12 characters, and confirmation; the app signs out all admin sessions when saved.
@@ -67,14 +70,20 @@ Keep port 8787 private or behind an authenticated HTTPS reverse proxy. Keep your
 - An ambiguous WASP artist name must be manually matched to the correct artist identity in BioScrapper.
 - No live external-source access or Docker build was possible in the authoring environment; review CI results and test on your own installation.
 
-## Updating from v0.1.0 to v0.1.1
+## Updating from v0.1.1 to v0.1.2
 
-This update adds the password-change form; it is compatible with the existing `/download/state/credentials.json`, SQLite database, image gallery, and API key.
+The new queue information and Completed Artists tab are compatible with the existing `/download` volume, and the `jobs` table is migrated in place at startup. The earlier password-change feature remains available.
 
-1. Back up your Portainer stack and `/download/state` data before updating.
-2. Replace the source files in your BioScrapper GitHub repository with the contents of the v0.1.1 full package, or apply the changed files from the v0.1.1 patch package. Preserve the existing bind mount.
-3. Push to `main` to trigger GitHub Actions. Verify the build succeeds and a newer `ghcr.io/kndpz/bioscrapper:latest` is published.
-4. In Portainer, open the BioScrapper stack and use **Pull latest image** / **Re-deploy** (without removing the host-mounted data).
-5. Open **Connections & Settings → Administrator password** and change the password. Reauthenticate.
+1. Back up your Portainer stack and `/download/state` before upgrading.
+2. Apply the v0.1.2 update-only package to your existing v0.1.1 Git checkout, or replace the repository with the v0.1.2 full source package.
+3. Push the changes to `main`, check GitHub Actions passes, and confirm it published the new image.
+4. In Portainer, keep `BIOSCRAPPER_DOWNLOAD_HOST` pointing to the **same host folder** you already use and redeploy with **pull latest image**. Do not prune your mounted data.
+5. Confirm **Overview → Current activity / Collection queue** and **Completed Artists** both load.
 
-**Do not delete** the host-mapped `/download` folder. The `BIOSCRAPPER_ADMIN_PASSWORD` environment variable only controls initialization if credentials do not exist; changing that variable on an existing installation does not rotate the password.
+### Manual priority and automatic queue
+
+A new manual click takes the first **waiting** position. If another artist is clicked manually afterward, it becomes first and the earlier manual request becomes second. Existing automatic jobs remain waiting and are processed after manual requests. Re-clicking an already queued artist moves it forward without making a duplicate. **The in-progress artist download is not aborted**. A manual click for the already running artist does not queue a second copy. This protects partial image downloads.
+
+The collector remains single-threaded and honors external provider cooldown/rate-limit restrictions; when a provider blocks requests, manual items remain queued until the cooldown ends. This release does not modify WASP itself.
+
+**Do not delete** the mounted `/download` folder or its `/download/state` contents. Existing administrator password changes are stored there; changing `BIOSCRAPPER_ADMIN_PASSWORD` in Portainer does not reset an initialized password.

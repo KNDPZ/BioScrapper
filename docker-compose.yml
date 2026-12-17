@@ -26,9 +26,8 @@ services:
       # Optional override; otherwise checks the Docker host's port 8080.
       # - WASP_SERVER_URL=http://192.168.1.38:8080
     volumes:
-      - ${BIOSCRAPPER_DOWNLOAD_HOST:-/DATA/AppData/bioscrapper/download}:/download
       # LEFT = actual host drive/folder. RIGHT always remains /download.
-      # - /DATA/AppData/bioscrapper/download:/download
+      - ${BIOSCRAPPER_DOWNLOAD_HOST:-/DATA/AppData/bioscrapper/download}:/download
       # Optional split-disk mounts (uncomment and adjust as needed):
       # - /MEDIA/artist-photos:/download/images
       # - /MEDIA/artist-db:/download/state

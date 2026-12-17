@@ -30,7 +30,7 @@ async def lifespan(app:FastAPI):
     yield
     jobs.worker.close()
 
-app=FastAPI(title='BioScrapper',version='0.1.1',docs_url=None,redoc_url=None,openapi_url='/openapi.json',lifespan=lifespan)
+app=FastAPI(title='BioScrapper',version='0.1.2',docs_url=None,redoc_url=None,openapi_url='/openapi.json',lifespan=lifespan)
 app.mount('/static',StaticFiles(directory=str(Path(__file__).parent/'static')),name='static')
 
 @app.middleware('http')
@@ -68,7 +68,7 @@ def home():
         'Cache-Control':'no-store'})
 
 @app.get('/health')
-def health():return {'status':'ok','app':'BioScrapper','version':'0.1.1'}
+def health():return {'status':'ok','app':'BioScrapper','version':'0.1.2'}
 
 @app.post('/api/login')
 def login(payload:Login,request:Request):
@@ -197,9 +197,11 @@ def collect(artist_id:str,_=Depends(admin)):
     with store.db() as conn:
         a=store.get_artist(conn,artist_id)
         if not a:raise HTTPException(404,'Artist not found')
-        jid=store.queue_job(conn,artist_id,store.source_key(a))
+        jid=store.queue_job(conn,artist_id,store.source_key(a),manual=True)
+        queued=conn.execute('SELECT status,queue_kind FROM jobs WHERE id=?',(jid,)).fetchone()
     jobs.worker.wakeup.set()
-    return {'queued':True,'job_id':jid}
+    return {'queued':queued['status']=='queued','running':queued['status']=='running',
+            'manual_priority':queued['queue_kind']=='manual','job_id':jid}
 
 @app.put('/api/admin/artists/{artist_id}/identity')
 def identity(artist_id:str,payload:IdentityUpdate,_=Depends(admin)):
@@ -215,7 +217,7 @@ def identity(artist_id:str,payload:IdentityUpdate,_=Depends(admin)):
             (name,source_url,payload.bio,payload.bio_source,store.now(),artist_id))
         current=store.get_artist(conn,artist_id)
         conn.execute("UPDATE jobs SET status='cancelled',finished_at=?,error='Identity changed' WHERE artist_id=? AND status='queued' AND identity_source<>?",(store.now(),artist_id,store.source_key(current)))
-        jid=store.queue_job(conn,artist_id,store.source_key(current))
+        jid=store.queue_job(conn,artist_id,store.source_key(current),manual=True)
     jobs.worker.wakeup.set()
     return {'ok':True,'job_id':jid,'artist':build_artist(current)}
 
@@ -224,3 +226,38 @@ def job_list(limit:int=25,_=Depends(admin)):
     with store.db() as conn:
         rows=conn.execute('SELECT j.*,a.name FROM jobs j JOIN artists a ON j.artist_id=a.id ORDER BY j.id DESC LIMIT ?',(max(1,min(limit,100)),)).fetchall()
     return {'items':[dict(r) for r in rows]}
+
+
+@app.get('/api/admin/queue')
+def queue_status(limit:int=40,offset:int=0,_=Depends(admin)):
+    limit=max(1,min(limit,100));offset=max(0,offset)
+    with store.db() as conn:
+        active=conn.execute("""SELECT j.*,a.name FROM jobs j JOIN artists a ON a.id=j.artist_id
+            WHERE j.status='running' ORDER BY j.started_at,j.id LIMIT 1""").fetchone()
+        total=conn.execute("SELECT COUNT(*) FROM jobs WHERE status='queued'").fetchone()[0]
+        manual=conn.execute("SELECT COUNT(*) FROM jobs WHERE status='queued' AND queue_kind='manual'").fetchone()[0]
+        queued=conn.execute("SELECT j.*,a.name FROM jobs j JOIN artists a ON a.id=j.artist_id "
+            "WHERE j.status='queued' ORDER BY "+store.QUEUE_ORDER+' LIMIT ? OFFSET ?', 
+            (limit,offset)).fetchall()
+    return {'active':dict(active) if active else None,'discovery':jobs.worker.discovery_status(),
+            'queued':[dict(x) for x in queued],'total':total,'manual_count':manual,
+            'limit':limit,'offset':offset,'cooldown_until':int(jobs.worker.cooldown_until)}
+
+@app.get('/api/admin/completed')
+def completed_artists(query:str='',limit:int=50,offset:int=0,_=Depends(admin)):
+    """Artists with current-identity images OR a successful completed scrape."""
+    limit=max(1,min(limit,100));offset=max(0,offset)
+    term='%'+query[:150].replace('!','!!').replace('%','!%').replace('_','!_')+'%'
+    key="artist_source_key(CASE WHEN TRIM(a.source_url)<>'' THEN a.source_url ELSE a.source_name END)"
+    predicate=f"""a.name LIKE ? ESCAPE '!' COLLATE NOCASE AND (
+        EXISTS (SELECT 1 FROM images i WHERE i.artist_id=a.id AND i.identity_source={key})
+        OR EXISTS (SELECT 1 FROM jobs j WHERE j.artist_id=a.id AND j.identity_source={key} AND j.status='done')
+    )"""
+    with store.db() as conn:
+        count=conn.execute('SELECT COUNT(*) FROM artists a WHERE '+predicate,(term,)).fetchone()[0]
+        items=conn.execute(f"""SELECT a.id,a.name,a.source_name,a.wasp_count,
+            (SELECT COUNT(*) FROM images i WHERE i.artist_id=a.id AND i.identity_source={key}) AS image_count,
+            (SELECT MAX(j.finished_at) FROM jobs j WHERE j.artist_id=a.id AND j.identity_source={key} AND j.status='done') AS last_collected_at
+            FROM artists a WHERE {predicate} ORDER BY a.name COLLATE NOCASE LIMIT ? OFFSET ?""",
+            (term,limit,offset)).fetchall()
+    return {'items':[dict(x) for x in items],'total':count,'limit':limit,'offset':offset}

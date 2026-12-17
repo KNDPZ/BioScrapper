@@ -15,6 +15,15 @@ class Worker:
         self.next_wasp_sync=0
         self.force_sync=False
         self.cooldown_until=0
+        self._state_lock=threading.Lock()
+        self._discovery={'state':'idle','started_at':None,'message':'No WASP scan running'}
+
+    def discovery_status(self):
+        with self._state_lock:return dict(self._discovery)
+
+    def _set_discovery(self,state,message,started_at=None):
+        with self._state_lock:
+            self._discovery={'state':state,'started_at':started_at,'message':message}
 
     def start(self):
         if self.thread is not None:return
@@ -35,13 +44,24 @@ class Worker:
         while not self.stop.is_set():
             try:
                 now=time.time()
-                if (config.AUTO_DISCOVER or self.force_sync) and now>=self.next_wasp_sync:
+                # Manual requests already in the queue take priority over a
+                # periodic catalogue scan. A scan in progress cannot be aborted.
+                if time.time()>=self.cooldown_until and store.has_manual_jobs():
+                    self.process_one()
+                if (config.AUTO_DISCOVER or self.force_sync) and now>=self.next_wasp_sync and not store.has_manual_jobs():
                     self.force_sync=False
-                    result=wasp.scan_wasp()
-                    if not result.get('ok'):log.warning('WASP discovery: %s',result.get('error'))
-                    else:log.info('WASP discovery: %s',result)
+                    started=store.now()
+                    self._set_discovery('running','Reading WASP artist catalogue',started)
+                    try:
+                        result=wasp.scan_wasp()
+                        if not result.get('ok'):log.warning('WASP discovery: %s',result.get('error'))
+                        else:log.info('WASP discovery: %s',result)
+                    finally:
+                        self._set_discovery('idle','Last WASP catalogue scan finished')
                     self.next_wasp_sync=time.time()+config.WASP_SCAN_HOURS*3600
-                if store.setting('auto_collect','1')=='1' and time.time()>=self.cooldown_until:
+                if time.time()>=self.cooldown_until and (
+                    store.setting('auto_collect','1')=='1' or store.has_manual_jobs()
+                ):
                     self.process_one()
             except Exception:
                 log.exception('Uncaught worker error')
@@ -50,7 +70,7 @@ class Worker:
 
     def process_one(self):
         with store.db() as conn:
-            row=conn.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY id LIMIT 1").fetchone()
+            row=conn.execute("""SELECT j.* FROM jobs j WHERE j.status='queued' ORDER BY """+store.QUEUE_ORDER+" LIMIT 1").fetchone()
             if not row:return
             job=dict(row)
             artist=store.get_artist(conn,job['artist_id'])

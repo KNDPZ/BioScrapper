@@ -1,16 +1,18 @@
-BioScrapper v0.1.1 — password management update
+BioScrapper v0.1.2 — queue and completed artists update
 
 1. Create a GitHub repository: KNDPZ/BioScrapper.
 2. Upload ALL files/folders from this project, including .github/workflows.
 3. GitHub Actions tests and builds the container on push to main.
 4. Set the resulting GHCR package to Public or configure Portainer registry access.
 5. In Portainer, create a stack using PORTAINER-STACK.yml.
-6. Adjust LEFT side of volume /DATA/AppData/bioscrapper/download:/download to the host drive of your choice.
+6. Set stack environment variable BIOSCRAPPER_DOWNLOAD_HOST=/media/250/BioScrapper (or your current host folder).
 7. Ensure that host folder is writable by UID/GID 10001.
 8. Deploy. WebUI: http://YOUR_ZIMAOS_IP:8787.
 9. Open Portainer container logs to read the generated first-start administrator password.
 10. Under Connections & Settings, use Administrator password to rotate the generated password. Sign in again.
 11. Confirm local WASP port 8080 is detected, or set it under Connections & Settings.
-12. The app begins artist discovery and collection automatically, with a maximum of 50 photos per artist.
+12. Overview now displays current activity and the ordered queue; Completed Artists shows scraped galleries.
+13. Manual Collect images clicks go to the front of the waiting queue, newest first.
+14. The app collects a maximum of 50 images per artist by default.
 
 IMPORTANT: This package does not update WASP. GitHub repo creation/upload and first image publication must be completed in your account.

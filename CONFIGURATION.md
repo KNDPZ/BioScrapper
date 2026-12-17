@@ -4,25 +4,25 @@
 
 The Docker image is published to `ghcr.io/kndpz/bioscrapper:latest` when this repository's GitHub Actions build succeeds. The stack binds host port 8787 and mounts host storage under `/download`.
 
-The default host-side mount is an **example path**, not a forced storage location:
+The default host-side mount is an **example path**, not a forced storage location. The Compose/Portainer variable controls the host mount:
 
 ```yaml
 volumes:
-  - /DATA/AppData/bioscrapper/download:/download
+  - ${BIOSCRAPPER_DOWNLOAD_HOST:-/DATA/AppData/bioscrapper/download}:/download
 ```
 
-To use another drive, change only the LEFT side, e.g.:
+In Portainer, enter the **stack variable** `BIOSCRAPPER_DOWNLOAD_HOST=/media/250/BioScrapper`, or change the LEFT side. For example:
 
 ```yaml
 volumes:
-  - /media/250/bioscrapper:/download
+  - ${BIOSCRAPPER_DOWNLOAD_HOST}:/download
 ```
 
 You can optionally separate image storage and metadata onto different drives by adding two further bind mounts:
 
 ```yaml
 volumes:
-  - /DATA/AppData/bioscrapper/download:/download
+  - ${BIOSCRAPPER_DOWNLOAD_HOST:-/DATA/AppData/bioscrapper/download}:/download
   - /media/photos/artist-photos:/download/images
   - /media/metadata/bioscrapper-state:/download/state
 ```
@@ -33,6 +33,7 @@ Ensure all mapped folders are writable by UID/GID `10001`. Existing data should 
 
 | Variable | Default | Purpose |
 |---|---|---|
+| `BIOSCRAPPER_DOWNLOAD_HOST` | `/DATA/AppData/bioscrapper/download` | **Stack variable**: bind-mounted host folder for `/download` (Compose substitution, not a container environment variable) |
 | `WASP_SERVER_URL` | blank | Override default Docker-host 8080 autodetection |
 | `AUTO_DISCOVER` | `true` | Periodic WASP artist discovery |
 | `AUTO_COLLECT` | `true` | Queue galleries for new artists |
@@ -58,6 +59,6 @@ All JSON read endpoints require `X-API-Key` or an active administrator session. 
 - `GET /api/v1/artists/{artist_id}` — artist identity, administrator biography, job status
 - `GET /api/v1/artists/{artist_id}/gallery` — up to 50 saved images with signed links
 
-Admin WebUI endpoints handle scanning, identity pinning, credentials and collection queues. The API remains independent of WASP until a future explicit WASP update enables it.
+Additional admin endpoints: `GET /api/admin/queue?limit=40&offset=0` returns the active scrape and ordered pending queue; `GET /api/admin/completed?query=&limit=50&offset=0` returns scraped artists with current-identity images or a successful collection job. Admin WebUI endpoints handle scanning, identity pinning, credentials and collection queues. The API remains independent of WASP until a future explicit WASP update enables it.
 
 Keep the service behind a private network or authenticated HTTPS reverse proxy. Image links can expire and require refreshing the gallery JSON manifest.

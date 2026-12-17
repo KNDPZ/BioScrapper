@@ -31,8 +31,10 @@ CREATE TABLE IF NOT EXISTS jobs(
  id INTEGER PRIMARY KEY AUTOINCREMENT,artist_id TEXT NOT NULL,
  identity_source TEXT NOT NULL,status TEXT NOT NULL DEFAULT 'queued',
  attempts INTEGER NOT NULL DEFAULT 0,error TEXT NOT NULL DEFAULT '',
- created_at INTEGER NOT NULL,started_at INTEGER,finished_at INTEGER);
+ created_at INTEGER NOT NULL,started_at INTEGER,finished_at INTEGER,
+ queue_kind TEXT NOT NULL DEFAULT 'auto',priority_at INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status,id);
+CREATE INDEX IF NOT EXISTS idx_jobs_artist_identity_status ON jobs(artist_id,identity_source,status);
 '''
 
 def now():return int(time.time())
@@ -44,6 +46,7 @@ def db():
     conn=sqlite3.connect(str(database_path()),timeout=30)
     conn.row_factory=sqlite3.Row
     conn.execute('PRAGMA busy_timeout=30000')
+    conn.create_function('artist_source_key',1,lambda value:str(value or '').strip().casefold(),deterministic=True)
     conn.execute('PRAGMA foreign_keys=ON')
     try:
         yield conn
@@ -60,6 +63,13 @@ def init_db():
     (config.DATA_DIR / 'albums').mkdir(parents=True,exist_ok=True)
     with db() as conn:
         conn.executescript('PRAGMA journal_mode=WAL;'+SCHEMA)
+        # Existing v0.1.1 volumes are migrated in place; no database recreation.
+        columns={row['name'] for row in conn.execute('PRAGMA table_info(jobs)')}
+        if 'queue_kind' not in columns:
+            conn.execute("ALTER TABLE jobs ADD COLUMN queue_kind TEXT NOT NULL DEFAULT 'auto'")
+        if 'priority_at' not in columns:
+            conn.execute('ALTER TABLE jobs ADD COLUMN priority_at INTEGER NOT NULL DEFAULT 0')
+        conn.execute('CREATE INDEX IF NOT EXISTS idx_jobs_artist_identity_status ON jobs(artist_id,identity_source,status)')
         for key,value in [('server_url',config.WASP_SERVER_URL),('catalogue_revision',''),('last_wasp_sync','0'),('last_wasp_error',''),('collection_error','')]:
             conn.execute('INSERT OR IGNORE INTO settings VALUES (?,?)',(key,value))
     init_auth()
@@ -90,11 +100,26 @@ def upsert_artist(conn,name,count):
 
 def source_key(row):return (row['source_url'] or row['source_name']).strip().casefold()
 
-def queue_job(conn,artist_id,identity_source):
-    exists=conn.execute("SELECT id FROM jobs WHERE artist_id=? AND identity_source=? AND status IN ('queued','running')",(artist_id,identity_source)).fetchone()
-    if exists:return exists['id']
-    conn.execute('INSERT INTO jobs(artist_id,identity_source,status,created_at) VALUES (?,?,?,?)',(artist_id,identity_source,'queued',now()))
+def queue_job(conn,artist_id,identity_source,*,manual=False):
+    # Deduplicate pending work. Manual jobs jump ahead without cancelling active work.
+    exists=conn.execute("SELECT id,status FROM jobs "
+        "WHERE artist_id=? AND identity_source=? AND status IN ('queued','running') "
+        "ORDER BY CASE WHEN status='running' THEN 0 ELSE 1 END,id LIMIT 1",
+        (artist_id,identity_source)).fetchone()
+    if exists:
+        if manual and exists['status']=='queued':
+            conn.execute("UPDATE jobs SET queue_kind='manual',priority_at=? WHERE id=?",(time.time_ns(),exists['id']))
+        return exists['id']
+    conn.execute("INSERT INTO jobs(artist_id,identity_source,status,created_at,queue_kind,priority_at) "
+        "VALUES (?,?,?,?,?,?)",(artist_id,identity_source,'queued',now(),
+        'manual' if manual else 'auto',time.time_ns() if manual else 0))
     return conn.execute('SELECT last_insert_rowid()').fetchone()[0]
+
+QUEUE_ORDER="CASE WHEN j.queue_kind='manual' THEN 0 ELSE 1 END, j.priority_at DESC, j.id ASC"
+
+def has_manual_jobs():
+    with db() as conn:
+        return bool(conn.execute("SELECT 1 FROM jobs WHERE status='queued' AND queue_kind='manual' LIMIT 1").fetchone())
 
 def auth_path():return config.DATA_DIR/'state'/'credentials.json'
 
