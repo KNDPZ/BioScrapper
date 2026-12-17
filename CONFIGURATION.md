@@ -1,0 +1,61 @@
+# BioScrapper deployment and storage reference
+
+## Portainer stack
+
+The Docker image is published to `ghcr.io/kndpz/bioscrapper:latest` when this repository's GitHub Actions build succeeds. The stack binds host port 8787 and mounts host storage under `/download`.
+
+The default host-side mount is an **example path**, not a forced storage location:
+
+```yaml
+volumes:
+  - /DATA/AppData/bioscrapper/download:/download
+```
+
+To use another drive, change only the LEFT side, e.g.:
+
+```yaml
+volumes:
+  - /media/250/bioscrapper:/download
+```
+
+You can optionally separate image storage and metadata onto different drives by adding two further bind mounts:
+
+```yaml
+volumes:
+  - /DATA/AppData/bioscrapper/download:/download
+  - /media/photos/artist-photos:/download/images
+  - /media/metadata/bioscrapper-state:/download/state
+```
+
+Ensure all mapped folders are writable by UID/GID `10001`. Existing data should be copied before changing paths; doing otherwise creates a fresh empty database and admin credentials.
+
+## Environment variables
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `WASP_SERVER_URL` | blank | Override default Docker-host 8080 autodetection |
+| `AUTO_DISCOVER` | `true` | Periodic WASP artist discovery |
+| `AUTO_COLLECT` | `true` | Queue galleries for new artists |
+| `WASP_SCAN_HOURS` | `6` | Catalogue revision check interval |
+| `SOURCE_REQUEST_INTERVAL` | `2.0` | Minimum seconds between source requests per worker |
+| `MAX_IMAGES_PER_ARTIST` | `50` | First images per gallery (hard cap 50) |
+| `MAX_IMAGE_MB` | `8` | Maximum individual image payload size |
+| `MAX_STORAGE_GB` | `20` | Total image storage safety limit |
+| `BIOSCRAPPER_ADMIN_PASSWORD` | generated | Optional initial WebUI password |
+| `BIOSCRAPPER_PUBLIC_BASE_URL` | blank | Optional externally reachable base URL for signed image links |
+| `PORT` | `8787` | Internal service port; normally leave unchanged |
+
+WebUI changes to WASP URL, auto collection or maximum image count are persisted in `/download/state` and take precedence over defaults after first initialization. Auto-detection is evaluated on startup and at the configured interval; collection jobs are processed sequentially.
+
+## API contract
+
+All JSON read endpoints require `X-API-Key` or an active administrator session. The key is in **API Access** in the WebUI.
+
+- `GET /health` — public lightweight health check
+- `GET /api/v1/artists?query=Leo&limit=50&offset=0` — verified and automatic artist records
+- `GET /api/v1/artists/{artist_id}` — artist identity, administrator biography, job status
+- `GET /api/v1/artists/{artist_id}/gallery` — up to 50 saved images with signed links
+
+Admin WebUI endpoints handle scanning, identity pinning, credentials and collection queues. The API remains independent of WASP until a future explicit WASP update enables it.
+
+Keep the service behind a private network or authenticated HTTPS reverse proxy. Image links can expire and require refreshing the gallery JSON manifest.

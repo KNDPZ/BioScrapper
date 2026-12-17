@@ -1,0 +1,15 @@
+BioScrapper v0.1.0 — first standalone release
+
+1. Create a GitHub repository: KNDPZ/BioScrapper.
+2. Upload ALL files/folders from this project, including .github/workflows.
+3. GitHub Actions tests and builds the container on push to main.
+4. Set the resulting GHCR package to Public or configure Portainer registry access.
+5. In Portainer, create a stack using PORTAINER-STACK.yml.
+6. Adjust LEFT side of volume /DATA/AppData/bioscrapper/download:/download to the host drive of your choice.
+7. Ensure that host folder is writable by UID/GID 10001.
+8. Deploy. WebUI: http://YOUR_ZIMAOS_IP:8787.
+9. Open Portainer container logs to read the generated first-start administrator password.
+10. Confirm local WASP port 8080 is detected, or set it under Connections & Settings.
+11. The app begins artist discovery and collection automatically, with a maximum of 50 photos per artist.
+
+IMPORTANT: This package does not update WASP. GitHub repo creation/upload and first image publication must be completed in your account.

@@ -1,0 +1,249 @@
+"""HTML-based artist gallery collector derived from the supplied experimental script.
+
+No browser emulation or block circumvention. Respect robots decisions and HTTP 403/429.
+Do not assume image rights from the ability to fetch an image.
+"""
+from __future__ import annotations
+import hashlib
+import html
+import os
+import re
+import tempfile
+import time
+from pathlib import Path
+from urllib.parse import urljoin,urlsplit,unquote,quote_plus,parse_qs
+from urllib.robotparser import RobotFileParser
+import httpx
+from bs4 import BeautifulSoup
+from PIL import Image,UnidentifiedImageError
+from . import config, db as store
+
+SITE_HOSTS={'www.last.fm','last.fm'}
+SOURCE_USER_AGENT='BioScrapper/0.1 (administrator-managed artist gallery archive; contact repo owner)'
+MAX_HTML_BYTES=3_000_000
+
+class ProviderError(Exception):pass
+class AccessDenied(ProviderError):pass
+
+
+def is_gallery_url(url,allow_detail=False):
+    try:
+        u=urlsplit(url)
+        if u.scheme!='https' or u.hostname not in SITE_HOSTS or u.username or u.password or u.port not in (None,443):return False
+        path=u.path
+        if len(path)>600:return False
+        artistpart=unquote(path.split('/music/',1)[-1].split('/+images',1)[0])
+        if not artistpart or any(ord(x)<32 for x in artistpart) or '..' in artistpart:return False
+        pattern=r'(?:/[a-z]{2}(?:-[a-z]{2})?)?/music/[^/]{1,320}/\+images'+(r'(?:/[A-Za-z0-9_-]{1,120})?' if allow_detail else '')
+        return bool(re.fullmatch(pattern,path))
+    except (ValueError,TypeError):return False
+
+
+def gallery_url(artist):
+    artist=str(artist).strip()
+    if not artist or len(artist)>200 or any(ord(c)<32 for c in artist):raise ValueError('Artist name missing or invalid')
+    return 'https://www.last.fm/music/'+quote_plus(artist,safe='')+'/+images'
+
+
+def image_host_allowed(url):
+    try:
+        u=urlsplit(url)
+        return (u.scheme=='https' and u.hostname in config.IMAGE_HOSTS and
+                u.username is None and u.password is None and u.port in (None,443))
+    except (TypeError,ValueError):return False
+
+
+def pick_img(tag):
+    if not tag:return ''
+    for key in ('data-src','data-original','data-lazy-src','src','data-srcset','srcset'):
+        s=str(tag.get(key,'')).strip()
+        if not s:continue
+        if key.endswith('srcset'):
+            s=s.split(',')[-1].strip().split()[0]
+        if s.startswith('//'):s='https:'+s
+        s=html.unescape(s.split('#',1)[0])
+        if image_host_allowed(s):return s
+    return ''
+
+
+def gallery_entries(page_html,url):
+    soup=BeautifulSoup(page_html,'html.parser')
+    out=[];seen=set()
+    for a in soup.select('a.image-list-item[href]'):
+        detail=urljoin(url,a.get('href',''))
+        if not is_gallery_url(detail,allow_detail=True) or detail.rstrip('/')==url.rstrip('/') or detail in seen:continue
+        seen.add(detail)
+        out.append({'page':detail,'thumb':pick_img(a.find('img'))})
+    pages=1
+    for a in soup.select('ul.pagination-list a[href]'):
+        try:pages=max(pages,int(parse_qs(urlsplit(urljoin(url,a['href'])).query).get('page',['1'])[0]))
+        except (TypeError,ValueError):pass
+    return out,min(config.MAX_GALLERY_PAGES,pages)
+
+
+def photo_url(html_text):
+    soup=BeautifulSoup(html_text,'html.parser')
+    return pick_img(soup.select_one('img.js-gallery-image')) or pick_img(soup.select_one('meta[property="og:image"]') and {'src':soup.select_one('meta[property="og:image"]').get('content','')})
+
+class Provider:
+    def __init__(self,client=None, interval=None):
+        self.client=client or httpx.Client(timeout=config.SOURCE_TIMEOUT,follow_redirects=False)
+        self.own=client is None
+        self.interval=config.SOURCE_REQUEST_INTERVAL if interval is None else interval
+        self.last_request=0.
+        self.robots_cache={}
+
+    def close(self):
+        if self.own:self.client.close()
+
+    def throttle(self):
+        wait=self.interval-(time.monotonic()-self.last_request)
+        if wait>0:time.sleep(wait)
+        self.last_request=time.monotonic()
+
+    def check_robots(self,url):
+        hostname=urlsplit(url).hostname
+        if hostname in config.IMAGE_HOSTS:return
+        if hostname not in SITE_HOSTS:raise ProviderError('Unsupported source host')
+        if hostname not in self.robots_cache:
+            # Do not scrape when robots cannot be read; operator can correct access/permissions.
+            robots_url='https://'+hostname+'/robots.txt'
+            self.throttle()
+            try:
+                r=self.client.get(robots_url,follow_redirects=False,timeout=10)
+                if r.status_code!=200:raise AccessDenied('Robots policy unavailable (HTTP %s)'%r.status_code)
+                parser=RobotFileParser();parser.parse(r.text.splitlines())
+                self.robots_cache[hostname]=parser
+            except httpx.HTTPError as e:raise AccessDenied('Robots policy unreachable') from e
+        if not self.robots_cache[hostname].can_fetch(SOURCE_USER_AGENT,url):
+            raise AccessDenied('Source disallows automated access to this page')
+
+    def request_page(self,url):
+        for _ in range(4):
+            if not is_gallery_url(url,allow_detail=True):raise ProviderError('Only supported gallery pages can be fetched')
+            self.check_robots(url)
+            self.throttle()
+            try:r=self.client.get(url,headers={'User-Agent':SOURCE_USER_AGENT,'Accept':'text/html'},follow_redirects=False)
+            except httpx.HTTPError as e:raise ProviderError('Source page request failed') from e
+            if r.status_code in (301,302,303,307,308):
+                next_url=urljoin(url,r.headers.get('location',''))
+                if not is_gallery_url(next_url,allow_detail=True):raise AccessDenied('Source redirected outside allowed gallery pages')
+                url=next_url;continue
+            if r.status_code in (403,429):raise AccessDenied('Source denied collection (HTTP %s)'%r.status_code)
+            if r.status_code!=200:raise ProviderError('Source page HTTP %s'%r.status_code)
+            if 'html' not in r.headers.get('content-type','').lower() or len(r.content)>MAX_HTML_BYTES:
+                raise ProviderError('Source returned unexpected page content')
+            return r.text
+        raise ProviderError('Too many source page redirects')
+
+    def list_first(self,url,limit):
+        if not is_gallery_url(url):raise ProviderError('Invalid gallery URL')
+        result=[];seen=set();maxpages=1
+        for i in range(1,config.MAX_GALLERY_PAGES+1):
+            if i>maxpages or len(result)>=limit:break
+            page=url if i==1 else url+'?page='+str(i)
+            entries,count=gallery_entries(self.request_page(page),url)
+            maxpages=max(maxpages,count)
+            for item in entries:
+                if item['page'] in seen:continue
+                seen.add(item['page']);result.append(item)
+                if len(result)>=limit:break
+        return result[:limit]
+
+    def get_photo(self,page):
+        found=photo_url(self.request_page(page))
+        if not found:raise ProviderError('No supported image URL on the photo page')
+        return found
+
+    def download(self,url,dest_path,maxbytes):
+        if not image_host_allowed(url):raise ProviderError('Unapproved image CDN')
+        try:
+            for _ in range(4):
+                self.throttle()
+                with self.client.stream('GET',url,headers={'User-Agent':SOURCE_USER_AGENT},follow_redirects=False) as r:
+                    if r.status_code in (301,302,303,307,308):
+                        dest=urljoin(url,r.headers.get('location',''))
+                        if not image_host_allowed(dest):raise AccessDenied('Image redirected to an unapproved host')
+                        url=dest;continue
+                    if r.status_code in (403,429):raise AccessDenied('Image host refused request')
+                    if r.status_code!=200:raise ProviderError('Image request HTTP %s'%r.status_code)
+                    declared=r.headers.get('content-type','').split(';')[0].strip().lower()
+                    if declared not in ('image/jpeg','image/png','image/webp','image/gif'):
+                        raise ProviderError('Image type unsupported: '+declared)
+                    dest_path.parent.mkdir(parents=True,exist_ok=True)
+                    size=0;digest=hashlib.sha256()
+                    with open(dest_path,'wb') as f:
+                        for chunk in r.iter_bytes():
+                            size+=len(chunk)
+                            if size>maxbytes:raise ProviderError('Image too large')
+                            f.write(chunk);digest.update(chunk)
+                    with Image.open(dest_path) as image:
+                        if image.width*image.height>42_000_000:raise ProviderError('Image dimensions too large')
+                        fmt=image.format
+                        image.verify()
+                    mime_by_format={'JPEG':'image/jpeg','WEBP':'image/webp','GIF':'image/gif','PNG':'image/png'}
+                    mime=mime_by_format.get(fmt)
+                    if not mime or mime!=declared:raise ProviderError('Image format mismatch')
+                    suffix={'JPEG':'.jpg','WEBP':'.webp','GIF':'.gif','PNG':'.png'}[fmt]
+                    return {'sha256':digest.hexdigest(),'bytes':size,'mime':mime,'extension':suffix}
+            raise ProviderError('Too many image redirects')
+        except (httpx.HTTPError,OSError,UnidentifiedImageError,Image.DecompressionBombError) as e:
+            raise ProviderError('Image download failed or invalid') from e
+
+
+def collect_artist(artist,provider=None):
+    own=provider is None
+    if own:provider=Provider()
+    artist_id=artist['id']
+    source=store.source_key(artist)
+    source_url=artist['source_url'] or gallery_url(artist['source_name'])
+    if not is_gallery_url(source_url):raise ProviderError('Unsupported artist gallery URL')
+    downloaded=0;failures=[]
+    try:
+        entries=provider.list_first(source_url,min(50,max(1,int(store.setting('max_images',str(config.MAX_IMAGES_PER_ARTIST))))))
+        for ent in entries:
+            with store.db() as conn:
+                if conn.execute('SELECT 1 FROM images WHERE artist_id=? AND identity_source=? AND source_page=?',(artist_id,source,ent['page'])).fetchone():continue
+                current=store.get_artist(conn,artist_id)
+                if not current or store.source_key(current)!=source:
+                    raise ProviderError('Artist identity changed while collecting. Cancelled old job.')
+                used=conn.execute('SELECT COALESCE(SUM(size_bytes),0) FROM (SELECT MAX(size_bytes) AS size_bytes FROM images GROUP BY relative_path)').fetchone()[0]
+                if used>=config.MAX_STORAGE_BYTES:raise ProviderError('Storage limit reached')
+            temp=None
+            try:
+                preview_url=provider.get_photo(ent['page'])
+                with tempfile.NamedTemporaryFile(dir=config.DATA_DIR/'state',prefix='image-',delete=False) as fp:
+                    temp=Path(fp.name)
+                # The original script removed the 770px size segment. Prefer the
+                # original file when exposed; fall back to the displayed image.
+                source_urls=list(dict.fromkeys([preview_url.replace('/770x0',''),preview_url]))
+                for i,url in enumerate(source_urls):
+                    try:
+                        meta=provider.download(url,temp,min(config.MAX_IMAGE_BYTES,config.MAX_STORAGE_BYTES-used))
+                        break
+                    except AccessDenied:
+                        raise
+                    except ProviderError:
+                        if i==len(source_urls)-1:raise
+                        temp.unlink(missing_ok=True)
+                filename=meta['sha256']+meta['extension']
+                path=config.DATA_DIR/'images'/artist_id/filename
+                path.parent.mkdir(parents=True,exist_ok=True)
+                if not path.exists():temp.replace(path)
+                else:temp.unlink(missing_ok=True)
+                rel=str(path.relative_to(config.DATA_DIR))
+                with store.db() as conn:
+                    conn.execute('''INSERT OR IGNORE INTO images(id,artist_id,source_page,source_image,identity_source,relative_path,sha256,mime,size_bytes,created_at)
+                        VALUES (?,?,?,?,?,?,?,?,?,?)''',(str(__import__('uuid').uuid4()),artist_id,ent['page'],url,source,rel,meta['sha256'],meta['mime'],meta['bytes'],store.now()))
+                downloaded+=1
+            except AccessDenied:
+                raise
+            except ProviderError as e:
+                failures.append(str(e))
+            finally:
+                if temp and temp.exists():temp.unlink(missing_ok=True)
+        if not entries:raise ProviderError('No gallery images found; source layout may have changed')
+        if downloaded==0 and failures:raise ProviderError(f'{len(failures)} image downloads failed; first error: {failures[0]}')
+        return {'new_images':downloaded,'found':len(entries),'failed':len(failures)}
+    finally:
+        if own:provider.close()

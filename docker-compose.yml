@@ -1,0 +1,39 @@
+name: bioscrapper
+services:
+  bioscrapper:
+    # Image is published automatically by the GitHub Actions workflow.
+    image: ghcr.io/kndpz/bioscrapper:latest
+    container_name: bioscrapper
+    restart: unless-stopped
+    ports:
+      - "8787:8787"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      - TZ=Asia/Manila
+      - PORT=8787
+      - DOWNLOAD_DIR=/download
+      - AUTO_DISCOVER=true
+      - AUTO_COLLECT=true
+      - WASP_SCAN_HOURS=6
+      - MAX_IMAGES_PER_ARTIST=50
+      - MAX_STORAGE_GB=20
+      - SOURCE_REQUEST_INTERVAL=2.0
+      # Optional first-boot password. Otherwise generated; inspect container logs.
+      # - BIOSCRAPPER_ADMIN_PASSWORD=replace-with-long-random-password
+      # Optional public URL for gallery image links when accessed through a reverse proxy.
+      # - BIOSCRAPPER_PUBLIC_BASE_URL=https://bioscrapper.example.net
+      # Optional override; otherwise checks the Docker host's port 8080.
+      # - WASP_SERVER_URL=http://192.168.1.38:8080
+    volumes:
+      # LEFT = actual host drive/folder. RIGHT always remains /download.
+      - /DATA/AppData/bioscrapper/download:/download
+      # Optional split-disk mounts (uncomment and adjust as needed):
+      # - /MEDIA/artist-photos:/download/images
+      # - /MEDIA/artist-db:/download/state
+    mem_limit: 768m
+    pids_limit: 120
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL

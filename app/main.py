@@ -1,0 +1,225 @@
+"""BioScrapper WebUI, protected management endpoints, and future WASP API."""
+from __future__ import annotations
+from contextlib import asynccontextmanager
+import hashlib
+import hmac
+import json
+import logging
+import secrets
+import time
+from pathlib import Path
+from urllib.parse import urlsplit
+from fastapi import FastAPI,Request,HTTPException,Depends
+from fastapi.responses import JSONResponse,HTMLResponse,FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel,Field
+from . import config, db as store, jobs, provider, wasp
+
+logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(name)s %(message)s')
+_sessions:dict[str,float]={}
+_login_attempts:dict[str,list[float]]={}
+
+@asynccontextmanager
+async def lifespan(app:FastAPI):
+    store.init_db()
+    with store.db() as conn:
+        conn.execute("UPDATE jobs SET status='queued' WHERE status='running'")
+        conn.execute("INSERT OR IGNORE INTO settings(key,value) VALUES ('auto_collect',?)",('1' if config.AUTO_COLLECT else '0',))
+        conn.execute("INSERT OR IGNORE INTO settings(key,value) VALUES ('max_images',?)",(str(config.MAX_IMAGES_PER_ARTIST),))
+    jobs.worker.start()
+    yield
+    jobs.worker.close()
+
+app=FastAPI(title='BioScrapper',version='0.1.0',docs_url=None,redoc_url=None,openapi_url='/openapi.json',lifespan=lifespan)
+app.mount('/static',StaticFiles(directory=str(Path(__file__).parent/'static')),name='static')
+
+@app.middleware('http')
+async def headers(request:Request,call_next):
+    response=await call_next(request)
+    response.headers['X-Content-Type-Options']='nosniff'
+    response.headers['X-Frame-Options']='DENY'
+    response.headers['Referrer-Policy']='no-referrer'
+    response.headers['Cache-Control']=response.headers.get('Cache-Control','no-store')
+    return response
+
+
+def admin(request:Request):
+    h=request.headers.get('authorization','')
+    token=h[7:] if h.lower().startswith('bearer ') else ''
+    expiry=_sessions.get(token,0)
+    if not token or expiry<time.time():raise HTTPException(401,'Admin session required')
+    return True
+
+
+def reader(request:Request):
+    api_key=request.headers.get('x-api-key','')
+    if api_key and store.valid_api_key(api_key):return True
+    return admin(request)
+
+class Login(BaseModel):password:str
+class ConfigUpdate(BaseModel):server_url:str='';auto_collect:bool=True;max_images:int=Field(50,ge=1,le=50)
+class IdentityUpdate(BaseModel):source_name:str=Field('',max_length=200);source_url:str=Field('',max_length=800);bio:str=Field('',max_length=10000);bio_source:str=Field('',max_length=800)
+class PasswordUpdate(BaseModel):old_password:str;new_password:str
+
+@app.get('/',response_class=HTMLResponse)
+def home():
+    return FileResponse(Path(__file__).parent/'static'/'index.html',media_type='text/html',headers={
+        'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        'Cache-Control':'no-store'})
+
+@app.get('/health')
+def health():return {'status':'ok','app':'BioScrapper','version':'0.1.0'}
+
+@app.post('/api/login')
+def login(payload:Login,request:Request):
+    ip=request.client.host if request.client else 'unknown'
+    t=time.time()
+    attempts=[a for a in _login_attempts.get(ip,[]) if t-a<300]
+    if len(attempts)>=8:raise HTTPException(429,'Too many attempts. Try again later.')
+    if not store.verify_password(payload.password):
+        attempts.append(t);_login_attempts[ip]=attempts
+        raise HTTPException(401,'Incorrect password')
+    _login_attempts.pop(ip,None)
+    token=secrets.token_urlsafe(32)
+    _sessions[token]=t+12*3600
+    return {'token':token,'expires_in':43200}
+
+@app.post('/api/logout')
+def logout(request:Request,_=Depends(admin)):
+    token=request.headers.get('authorization','')[7:]
+    _sessions.pop(token,None)
+    return {'ok':True}
+
+@app.get('/api/admin/status')
+def status(_=Depends(admin)):
+    with store.db() as conn:
+        n=conn.execute('SELECT COUNT(*) FROM artists').fetchone()[0]
+        stats={r['status']:r['n'] for r in conn.execute('SELECT status,COUNT(*) n FROM jobs GROUP BY status')}
+        media=store.image_counts(conn)
+    return {'artist_count':n,'images':media,'jobs':stats,
+      'source_url':store.setting('server_url'),
+      'detected_origin':store.setting('detected_origin'),
+      'detected_version':store.setting('detected_version'),
+      'catalogue_revision':store.setting('catalogue_revision'),
+      'last_wasp_sync':store.setting('last_wasp_sync','0'),
+      'last_wasp_error':store.setting('last_wasp_error'),
+      'collection_error':store.setting('collection_error'),
+      'auto_collect':store.setting('auto_collect','1')=='1',
+      'max_images':int(store.setting('max_images',str(config.MAX_IMAGES_PER_ARTIST))),
+      'limit_bytes':config.MAX_STORAGE_BYTES}
+
+@app.get('/api/admin/connection')
+def connection(_=Depends(admin)):
+    return {'api_key':store.credentials()['api_key'],'api_base':'/api/v1','image_route':'/media/{image_id}'}
+
+@app.put('/api/admin/config')
+def set_config(payload:ConfigUpdate,_=Depends(admin)):
+    try:u=wasp.normalize_server_url(payload.server_url) if payload.server_url.strip() else ''
+    except (wasp.WaspscanError,ValueError) as e:raise HTTPException(422,str(e)) from e
+    store.set_setting('server_url',u)
+    store.set_setting('catalogue_revision','')
+    store.set_setting('auto_collect','1' if payload.auto_collect else '0')
+    store.set_setting('max_images',str(payload.max_images))
+    jobs.worker.trigger_sync()
+    return {'ok':True,'server_url':u}
+
+@app.post('/api/admin/sync')
+def sync(_=Depends(admin)):
+    jobs.worker.trigger_sync()
+    return {'queued':True,'message':'Read-only WASP discovery requested. Watch Status.'}
+
+@app.put('/api/admin/password')
+def change_password(payload:PasswordUpdate,_=Depends(admin)):
+    if not store.verify_password(payload.old_password):raise HTTPException(403,'Current password incorrect')
+    try:store.set_password(payload.new_password)
+    except ValueError as e:raise HTTPException(422,str(e)) from e
+    _sessions.clear()
+    return {'ok':True,'message':'Password changed; sign in again'}
+
+
+def build_artist(artist):
+    return {'id':artist['id'],'name':artist['name'],'wasp_name':artist['name'],
+      'wasp_songs':artist['wasp_count'],'source_name':artist['source_name'],
+      'source_url':artist['source_url'] or provider.gallery_url(artist['source_name']),
+      'identity_status':artist['identity_status'],'bio':artist['bio'],
+      'bio_source':artist['bio_source'],'updated_at':artist['updated_at']}
+
+@app.get('/api/v1/artists')
+def artists(query:str='',limit:int=50,offset:int=0,_=Depends(reader)):
+    limit=max(1,min(limit,100));offset=max(0,offset)
+    with store.db() as conn:
+        rows=conn.execute("SELECT * FROM artists WHERE name LIKE ? ESCAPE '\\' COLLATE NOCASE ORDER BY name COLLATE NOCASE LIMIT ? OFFSET ?",('%'+query[:150].replace('%','\\%').replace('_','\\_')+'%',limit,offset)).fetchall()
+        # Simplicity: underscore wildcards are escaped by adding ESCAPE directive in SQL below if needed.
+    return {'items':[build_artist(r) for r in rows],'limit':limit,'offset':offset}
+
+@app.get('/api/v1/artists/{artist_id}')
+def artist_detail(artist_id:str,_=Depends(reader)):
+    with store.db() as conn:
+        a=store.get_artist(conn,artist_id)
+        if not a:raise HTTPException(404,'Artist not found')
+        count=conn.execute('SELECT COUNT(*) FROM images WHERE artist_id=? AND identity_source=?',(artist_id,store.source_key(a))).fetchone()[0]
+        last=conn.execute('SELECT * FROM jobs WHERE artist_id=? ORDER BY id DESC LIMIT 1',(artist_id,)).fetchone()
+    return {**build_artist(a),'gallery_count':count,'last_job':dict(last) if last else None}
+
+def _media_url(request,image_id):
+    expiry=int(time.time())+7*86400
+    secret=bytes.fromhex(store.credentials()['signing_secret'])
+    msg=f'{image_id}:{expiry}'.encode()
+    signature=hmac.new(secret,msg,hashlib.sha256).hexdigest()
+    return (config.PUBLIC_BASE_URL or str(request.base_url).rstrip('/'))+f'/media/{image_id}?expires={expiry}&sig={signature}'
+
+@app.get('/api/v1/artists/{artist_id}/gallery')
+def gallery(artist_id:str,request:Request,_=Depends(reader)):
+    with store.db() as conn:
+        a=store.get_artist(conn,artist_id)
+        if not a:raise HTTPException(404,'Artist not found')
+        rows=conn.execute('SELECT * FROM images WHERE artist_id=? AND identity_source=? ORDER BY created_at,id LIMIT 50',(artist_id,store.source_key(a))).fetchall()
+    return {'artist_id':artist_id,'count':len(rows),'items':[
+        {'id':r['id'],'url':_media_url(request,r['id']),'source_url':r['source_page'],
+         'mime':r['mime'],'bytes':r['size_bytes']} for r in rows]}
+
+@app.get('/media/{image_id}')
+def media(image_id:str,expires:int,sig:str):
+    if not 0<expires<int(time.time())+8*86400 or expires<int(time.time()):raise HTTPException(403,'Expired image URL')
+    secret=bytes.fromhex(store.credentials()['signing_secret'])
+    expected=hmac.new(secret,f'{image_id}:{expires}'.encode(),hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(expected,sig):raise HTTPException(403,'Invalid image URL')
+    with store.db() as conn:
+        img=conn.execute('SELECT relative_path,mime FROM images WHERE id=?',(image_id,)).fetchone()
+    if not img:raise HTTPException(404,'Image not found')
+    resolved=(config.DATA_DIR/img['relative_path']).resolve()
+    if not resolved.is_relative_to(config.DATA_DIR) or not resolved.is_file():raise HTTPException(404,'Image file unavailable')
+    return FileResponse(resolved,media_type=img['mime'],headers={'Cache-Control':'private, max-age=86400'})
+
+@app.post('/api/admin/artists/{artist_id}/collect')
+def collect(artist_id:str,_=Depends(admin)):
+    with store.db() as conn:
+        a=store.get_artist(conn,artist_id)
+        if not a:raise HTTPException(404,'Artist not found')
+        jid=store.queue_job(conn,artist_id,store.source_key(a))
+    jobs.worker.wakeup.set()
+    return {'queued':True,'job_id':jid}
+
+@app.put('/api/admin/artists/{artist_id}/identity')
+def identity(artist_id:str,payload:IdentityUpdate,_=Depends(admin)):
+    name=payload.source_name.strip()
+    source_url=payload.source_url.strip()
+    if not name and not source_url:raise HTTPException(422,'Enter a source artist name or gallery URL')
+    if source_url and not provider.is_gallery_url(source_url):raise HTTPException(422,'Use a clean supported artist gallery URL')
+    with store.db() as conn:
+        a=store.get_artist(conn,artist_id)
+        if not a:raise HTTPException(404,'Artist not found')
+        name=name or a['source_name']
+        conn.execute('''UPDATE artists SET source_name=?,source_url=?,bio=?,bio_source=?,identity_status='pinned',updated_at=? WHERE id=?''',
+            (name,source_url,payload.bio,payload.bio_source,store.now(),artist_id))
+        current=store.get_artist(conn,artist_id)
+        conn.execute("UPDATE jobs SET status='cancelled',finished_at=?,error='Identity changed' WHERE artist_id=? AND status='queued' AND identity_source<>?",(store.now(),artist_id,store.source_key(current)))
+        jid=store.queue_job(conn,artist_id,store.source_key(current))
+    jobs.worker.wakeup.set()
+    return {'ok':True,'job_id':jid,'artist':build_artist(current)}
+
+@app.get('/api/admin/jobs')
+def job_list(limit:int=25,_=Depends(admin)):
+    with store.db() as conn:
+        rows=conn.execute('SELECT j.*,a.name FROM jobs j JOIN artists a ON j.artist_id=a.id ORDER BY j.id DESC LIMIT ?',(max(1,min(limit,100)),)).fetchall()
+    return {'items':[dict(r) for r in rows]}

@@ -1,0 +1,78 @@
+"""Single-thread queue for periodic WASP synchronisation and rate-limited gallery collection."""
+from __future__ import annotations
+import logging
+import threading
+import time
+from . import config, db as store, provider, wasp
+
+log=logging.getLogger('bioscrapper.worker')
+
+class Worker:
+    def __init__(self):
+        self.stop=threading.Event()
+        self.wakeup=threading.Event()
+        self.thread=None
+        self.next_wasp_sync=0
+        self.force_sync=False
+        self.cooldown_until=0
+
+    def start(self):
+        if self.thread is not None:return
+        self.thread=threading.Thread(target=self.loop,name='bioscrapper-collector',daemon=True)
+        self.thread.start()
+
+    def close(self):
+        self.stop.set();self.wakeup.set()
+        if self.thread:self.thread.join(timeout=10)
+
+    def trigger_sync(self):
+        self.next_wasp_sync=0
+        self.force_sync=True
+        self.wakeup.set()
+
+    def loop(self):
+        time.sleep(3)
+        while not self.stop.is_set():
+            try:
+                now=time.time()
+                if (config.AUTO_DISCOVER or self.force_sync) and now>=self.next_wasp_sync:
+                    self.force_sync=False
+                    result=wasp.scan_wasp()
+                    if not result.get('ok'):log.warning('WASP discovery: %s',result.get('error'))
+                    else:log.info('WASP discovery: %s',result)
+                    self.next_wasp_sync=time.time()+config.WASP_SCAN_HOURS*3600
+                if store.setting('auto_collect','1')=='1' and time.time()>=self.cooldown_until:
+                    self.process_one()
+            except Exception:
+                log.exception('Uncaught worker error')
+            self.wakeup.wait(4)
+            self.wakeup.clear()
+
+    def process_one(self):
+        with store.db() as conn:
+            row=conn.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY id LIMIT 1").fetchone()
+            if not row:return
+            job=dict(row)
+            artist=store.get_artist(conn,job['artist_id'])
+            if not artist or store.source_key(artist)!=job['identity_source']:
+                conn.execute("UPDATE jobs SET status='cancelled',finished_at=?,error='Artist identity changed' WHERE id=?",(store.now(),job['id']))
+                return
+            conn.execute("UPDATE jobs SET status='running',started_at=?,attempts=attempts+1 WHERE id=?",(store.now(),job['id']))
+        try:
+            result=provider.collect_artist(artist)
+            with store.db() as conn:
+                conn.execute("UPDATE jobs SET status='done',finished_at=?,error=? WHERE id=?",(store.now(),str(result),job['id']))
+            log.info('Collected %s: %s',artist['name'],result)
+        except provider.AccessDenied as exc:
+            self.cooldown_until=time.time()+3600
+            with store.db() as conn:
+                conn.execute("UPDATE jobs SET status='blocked',finished_at=?,error=? WHERE id=?",(store.now(),str(exc)[:350],job['id']))
+            store.set_setting('collection_error',str(exc))
+            log.warning('Provider collection blocked: %s',exc)
+        except Exception as exc:
+            with store.db() as conn:
+                conn.execute("UPDATE jobs SET status='failed',finished_at=?,error=? WHERE id=?",(store.now(),str(exc)[:350],job['id']))
+            store.set_setting('collection_error',str(exc))
+            log.warning('Collection failed for %s: %s',artist['name'],exc)
+
+worker=Worker()
