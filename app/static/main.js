@@ -8,13 +8,13 @@ async function api(path,opt={}){
   if(token)headers.Authorization='Bearer '+token;
   const response=await fetch(path,{...opt,headers});
   let data=await response.json().catch(()=>({error:'Invalid server response'}));
-  if(response.status===401){sessionStorage.removeItem('bio_session');token='';showLogin();throw Error('Session expired. Sign in again.');}
+  if(response.status===401 && path!=='/api/login'){sessionStorage.removeItem('bio_session');token='';showLogin();throw Error('Session expired. Sign in again.');}
   if(!response.ok)throw Error(typeof data.detail==='string'?data.detail:(data.error||'Request failed'));
   return data;
 }
 function showLogin(){$('login').classList.remove('hidden');$('app').classList.add('hidden');}
 function showApp(){$('login').classList.add('hidden');$('app').classList.remove('hidden');navigate('overview');refresh();}
-$('loginForm').onsubmit=async e=>{e.preventDefault();$('loginError').textContent='';try{const data=await api('/api/login',{method:'POST',body:JSON.stringify({password:$('password').value})});token=data.token;sessionStorage.setItem('bio_session',token);$('password').value='';showApp();}catch(err){$('loginError').textContent=err.message;}};
+$('loginForm').onsubmit=async e=>{e.preventDefault();$('loginError').className='error';$('loginError').textContent='';try{const data=await api('/api/login',{method:'POST',body:JSON.stringify({password:$('password').value})});token=data.token;sessionStorage.setItem('bio_session',token);$('password').value='';showApp();}catch(err){$('loginError').textContent=err.message;}};
 $('logout').onclick=async()=>{try{await api('/api/logout',{method:'POST'});}catch{}token='';sessionStorage.removeItem('bio_session');showLogin();};
 const subtitles={overview:'Live collection, image storage and provider status',artists:'Search, verify and review artist galleries',settings:'Host detection, crawling schedule and storage',api:'Read-only API integration credentials'};
 function navigate(tab){for(const node of document.querySelectorAll('.panel'))node.classList.toggle('hidden',node.id!==tab);for(const b of document.querySelectorAll('.nav'))b.classList.toggle('active',b.dataset.tab===tab);$('pageTitle').textContent={overview:'Overview',artists:'Artists',settings:'Connections & Settings',api:'API Access'}[tab];$('pageSubtitle').textContent=subtitles[tab];if(tab==='artists')loadArtists();if(tab==='api')loadConnection();}
@@ -25,6 +25,31 @@ async function refresh(){try{
 }catch(e){$('syncError').textContent=e.message;}}
 $('syncNow').onclick=async()=>{try{await api('/api/admin/sync',{method:'POST'});$('syncDetails').textContent='Scan requested. Results will appear shortly.';}catch(e){$('syncError').textContent=e.message;}};
 $('saveSettings').onclick=async()=>{try{await api('/api/admin/config',{method:'PUT',body:JSON.stringify({server_url:$('serverUrl').value.trim(),auto_collect:$('autoCollect').checked,max_images:Number($('maxImages').value)})});$('settingsMessage').textContent='Saved. WASP discovery queued.';setTimeout(refresh,1300);}catch(e){$('settingsMessage').textContent=e.message;}};
+$('changePasswordForm').onsubmit=async e=>{
+ e.preventDefault();
+ const oldPassword=$('currentAdminPassword').value;
+ const newPassword=$('newAdminPassword').value;
+ const confirmation=$('confirmAdminPassword').value;
+ const message=$('passwordMessage');
+ const button=$('changePasswordButton');
+ message.className='small error';
+ message.textContent='';
+ if(newPassword.length<12){message.textContent='Use at least 12 characters.';return;}
+ if(newPassword!==confirmation){message.textContent='The new passwords do not match.';return;}
+ if(newPassword===oldPassword){message.textContent='Choose a different password.';return;}
+ button.disabled=true;
+ try{
+  await api('/api/admin/password',{method:'PUT',body:JSON.stringify({old_password:oldPassword,new_password:newPassword})});
+  $('changePasswordForm').reset();
+  token='';
+  sessionStorage.removeItem('bio_session');
+  showLogin();
+  $('loginError').className='notice';
+  $('loginError').textContent='Password changed successfully. Sign in using your new password.';
+  $('password').focus();
+ }catch(err){message.textContent=err.message;}
+ finally{button.disabled=false;}
+};
 async function loadArtists(){try{const resp=await api('/api/v1/artists?'+new URLSearchParams({query:artistQuery,offset:artistOffset,limit:50}));$('artistList').replaceChildren();for(const artist of resp.items){const btn=document.createElement('button');btn.className='artist-row'+(currentArtist?.id===artist.id?' selected':'');const name=document.createElement('span');name.textContent=artist.name;const info=document.createElement('small');info.textContent=artist.wasp_songs+' songs';btn.append(name,info);btn.onclick=()=>selectArtist(artist.id);$('artistList').append(btn);}$('artistPageLabel').textContent=`Showing ${artistOffset+1}–${artistOffset+resp.items.length}`;$('nextArtist').disabled=resp.items.length<50;$('prevArtist').disabled=artistOffset===0;}catch(e){$('artistList').textContent=e.message;}}
 let timer=null;$('artistQuery').addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(()=>{artistOffset=0;artistQuery=$('artistQuery').value.trim();loadArtists();},250);});$('nextArtist').onclick=()=>{artistOffset+=50;loadArtists();};$('prevArtist').onclick=()=>{artistOffset=Math.max(0,artistOffset-50);loadArtists();};
 async function selectArtist(id){try{currentArtist=await api('/api/v1/artists/'+encodeURIComponent(id));$('artistEditor').classList.remove('hidden');$('editTitle').textContent=currentArtist.name;$('editSub').textContent=currentArtist.wasp_songs+' WASP songs · '+currentArtist.identity_status+' match';$('sourceName').value=currentArtist.source_name;$('sourceUrl').value=currentArtist.identity_status==='pinned'?currentArtist.source_url:'';$('bio').value=currentArtist.bio;$('bioSource').value=currentArtist.bio_source;$('identityMessage').textContent='';await loadGallery();$('artistEditor').scrollIntoView({behavior:'smooth',block:'start'});}catch(e){alert(e.message);}}

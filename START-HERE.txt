@@ -1,4 +1,4 @@
-BioScrapper v0.1.0 — first standalone release
+BioScrapper v0.1.1 — password management update
 
 1. Create a GitHub repository: KNDPZ/BioScrapper.
 2. Upload ALL files/folders from this project, including .github/workflows.
@@ -9,7 +9,8 @@ BioScrapper v0.1.0 — first standalone release
 7. Ensure that host folder is writable by UID/GID 10001.
 8. Deploy. WebUI: http://YOUR_ZIMAOS_IP:8787.
 9. Open Portainer container logs to read the generated first-start administrator password.
-10. Confirm local WASP port 8080 is detected, or set it under Connections & Settings.
-11. The app begins artist discovery and collection automatically, with a maximum of 50 photos per artist.
+10. Under Connections & Settings, use Administrator password to rotate the generated password. Sign in again.
+11. Confirm local WASP port 8080 is detected, or set it under Connections & Settings.
+12. The app begins artist discovery and collection automatically, with a maximum of 50 photos per artist.
 
 IMPORTANT: This package does not update WASP. GitHub repo creation/upload and first image publication must be completed in your account.

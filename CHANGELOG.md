@@ -1,5 +1,16 @@
 # BioScrapper release notes
 
+## v0.1.1 — Change Administrator Password
+
+- Adds a dedicated change-password form to the **Connections & Settings** WebUI tab.
+- Requires current password, a new password (at least 12 characters), and matching confirmation.
+- Shows clear validation errors, rejects reusing the existing password, and signs out all admin sessions after a successful update.
+- Keeps persistent credentials and the existing API key, artist database, settings, and images unchanged.
+- Corrects the WebUI login error message so an incorrect password is not incorrectly described as an expired session.
+- Adds endpoint and UI smoke tests for password rotation, failed changes, session invalidation, and persistent state.
+
+Compatibility: Update directly from v0.1.0. No database migration, WASP modification, or Portainer stack changes required. Existing `/download` storage must remain mounted.
+
 ## v0.1.0 — Independent Artist Information Bank
 
 Initial standalone Docker and Portainer release.

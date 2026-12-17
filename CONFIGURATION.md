@@ -45,6 +45,8 @@ Ensure all mapped folders are writable by UID/GID `10001`. Existing data should 
 | `BIOSCRAPPER_PUBLIC_BASE_URL` | blank | Optional externally reachable base URL for signed image links |
 | `PORT` | `8787` | Internal service port; normally leave unchanged |
 
+Password rotation: sign in and open **Connections & Settings → Administrator password**. Changes require the current password and a new password of at least 12 characters; all admin sessions are revoked afterward. This does not rotate the API key and does not delete artist records or gallery files. Changing `BIOSCRAPPER_ADMIN_PASSWORD` in Portainer does not update a password that has already been initialized.
+
 WebUI changes to WASP URL, auto collection or maximum image count are persisted in `/download/state` and take precedence over defaults after first initialization. Auto-detection is evaluated on startup and at the configured interval; collection jobs are processed sequentially.
 
 ## API contract

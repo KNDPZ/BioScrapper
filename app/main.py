@@ -30,7 +30,7 @@ async def lifespan(app:FastAPI):
     yield
     jobs.worker.close()
 
-app=FastAPI(title='BioScrapper',version='0.1.0',docs_url=None,redoc_url=None,openapi_url='/openapi.json',lifespan=lifespan)
+app=FastAPI(title='BioScrapper',version='0.1.1',docs_url=None,redoc_url=None,openapi_url='/openapi.json',lifespan=lifespan)
 app.mount('/static',StaticFiles(directory=str(Path(__file__).parent/'static')),name='static')
 
 @app.middleware('http')
@@ -68,7 +68,7 @@ def home():
         'Cache-Control':'no-store'})
 
 @app.get('/health')
-def health():return {'status':'ok','app':'BioScrapper','version':'0.1.0'}
+def health():return {'status':'ok','app':'BioScrapper','version':'0.1.1'}
 
 @app.post('/api/login')
 def login(payload:Login,request:Request):
@@ -131,6 +131,7 @@ def sync(_=Depends(admin)):
 @app.put('/api/admin/password')
 def change_password(payload:PasswordUpdate,_=Depends(admin)):
     if not store.verify_password(payload.old_password):raise HTTPException(403,'Current password incorrect')
+    if hmac.compare_digest(payload.old_password,payload.new_password):raise HTTPException(422,'Choose a different password')
     try:store.set_password(payload.new_password)
     except ValueError as e:raise HTTPException(422,str(e)) from e
     _sessions.clear()

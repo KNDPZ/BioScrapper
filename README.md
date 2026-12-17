@@ -22,7 +22,8 @@ An independent, self-hosted artist information bank with a WebUI, persistent gal
 4. In Portainer, create a stack using `PORTAINER-STACK.yml` or `docker-compose.yml`. Change the host-side `/DATA/AppData/bioscrapper/download` path to your desired drive/folder.
 5. Ensure this host folder is writable by container **UID/GID 10001**, and deploy the stack.
 6. Visit `http://YOUR_DOCKER_IP:8787`. The auto-generated first-run password appears once in the container logs. Optionally set `BIOSCRAPPER_ADMIN_PASSWORD` before first boot.
-7. The server is auto-discovered using `host.docker.internal:8080`, Docker gateway port 8080, or host-network localhost. To change it, use **Connections & Settings** in the WebUI.
+7. After signing in, open **Connections & Settings → Administrator password** to change the generated password. Enter the current password, a new password of at least 12 characters, and confirmation; the app signs out all admin sessions when saved.
+8. The server is auto-discovered using `host.docker.internal:8080`, Docker gateway port 8080, or host-network localhost. To change it, use **Connections & Settings** in the WebUI.
 
 For troubleshooting mount permissions, from a Linux/ZimaOS terminal:
 
@@ -65,3 +66,15 @@ Keep port 8787 private or behind an authenticated HTTPS reverse proxy. Keep your
 - WASP has no dedicated public artist-list endpoint in the examined stable source. Discovering artists requires one large read-only catalogue request per revision.
 - An ambiguous WASP artist name must be manually matched to the correct artist identity in BioScrapper.
 - No live external-source access or Docker build was possible in the authoring environment; review CI results and test on your own installation.
+
+## Updating from v0.1.0 to v0.1.1
+
+This update adds the password-change form; it is compatible with the existing `/download/state/credentials.json`, SQLite database, image gallery, and API key.
+
+1. Back up your Portainer stack and `/download/state` data before updating.
+2. Replace the source files in your BioScrapper GitHub repository with the contents of the v0.1.1 full package, or apply the changed files from the v0.1.1 patch package. Preserve the existing bind mount.
+3. Push to `main` to trigger GitHub Actions. Verify the build succeeds and a newer `ghcr.io/kndpz/bioscrapper:latest` is published.
+4. In Portainer, open the BioScrapper stack and use **Pull latest image** / **Re-deploy** (without removing the host-mounted data).
+5. Open **Connections & Settings → Administrator password** and change the password. Reauthenticate.
+
+**Do not delete** the host-mapped `/download` folder. The `BIOSCRAPPER_ADMIN_PASSWORD` environment variable only controls initialization if credentials do not exist; changing that variable on an existing installation does not rotate the password.
