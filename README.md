@@ -87,3 +87,6 @@ A new manual click takes the first **waiting** position. If another artist is cl
 The collector remains single-threaded and honors external provider cooldown/rate-limit restrictions; when a provider blocks requests, manual items remain queued until the cooldown ends. This release does not modify WASP itself.
 
 **Do not delete** the mounted `/download` folder or its `/download/state` contents. Existing administrator password changes are stored there; changing `BIOSCRAPPER_ADMIN_PASSWORD` in Portainer does not reset an initialized password.
+
+## v0.1.3 — Scraped Artists gallery
+Use **Scraped Artists** in the left sidebar to see only artists with locally saved images or a completed scrape. Artist cards show round photos from BioScrapper storage and artist names; cards open the artist editor and photo gallery. Use the search box at the top of the tab to filter by name. Scraped Artists is alphabetical and paginated, with up to 50 cards per page. The normal artist catalogue and automatic/manual collection queue are unchanged.

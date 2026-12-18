@@ -30,7 +30,7 @@ async def lifespan(app:FastAPI):
     yield
     jobs.worker.close()
 
-app=FastAPI(title='BioScrapper',version='0.1.2',docs_url=None,redoc_url=None,openapi_url='/openapi.json',lifespan=lifespan)
+app=FastAPI(title='BioScrapper',version='0.1.3',docs_url=None,redoc_url=None,openapi_url='/openapi.json',lifespan=lifespan)
 app.mount('/static',StaticFiles(directory=str(Path(__file__).parent/'static')),name='static')
 
 @app.middleware('http')
@@ -68,7 +68,7 @@ def home():
         'Cache-Control':'no-store'})
 
 @app.get('/health')
-def health():return {'status':'ok','app':'BioScrapper','version':'0.1.2'}
+def health():return {'status':'ok','app':'BioScrapper','version':'0.1.3'}
 
 @app.post('/api/login')
 def login(payload:Login,request:Request):
@@ -244,7 +244,7 @@ def queue_status(limit:int=40,offset:int=0,_=Depends(admin)):
             'limit':limit,'offset':offset,'cooldown_until':int(jobs.worker.cooldown_until)}
 
 @app.get('/api/admin/completed')
-def completed_artists(query:str='',limit:int=50,offset:int=0,_=Depends(admin)):
+def completed_artists(request:Request,query:str='',limit:int=50,offset:int=0,_=Depends(admin)):
     """Artists with current-identity images OR a successful completed scrape."""
     limit=max(1,min(limit,100));offset=max(0,offset)
     term='%'+query[:150].replace('!','!!').replace('%','!%').replace('_','!_')+'%'
@@ -257,7 +257,9 @@ def completed_artists(query:str='',limit:int=50,offset:int=0,_=Depends(admin)):
         count=conn.execute('SELECT COUNT(*) FROM artists a WHERE '+predicate,(term,)).fetchone()[0]
         items=conn.execute(f"""SELECT a.id,a.name,a.source_name,a.wasp_count,
             (SELECT COUNT(*) FROM images i WHERE i.artist_id=a.id AND i.identity_source={key}) AS image_count,
+            (SELECT i.id FROM images i WHERE i.artist_id=a.id AND i.identity_source={key} ORDER BY i.created_at,i.id LIMIT 1) AS cover_image_id,
             (SELECT MAX(j.finished_at) FROM jobs j WHERE j.artist_id=a.id AND j.identity_source={key} AND j.status='done') AS last_collected_at
             FROM artists a WHERE {predicate} ORDER BY a.name COLLATE NOCASE LIMIT ? OFFSET ?""",
             (term,limit,offset)).fetchall()
-    return {'items':[dict(x) for x in items],'total':count,'limit':limit,'offset':offset}
+    return {'items':[{**dict(x), 'cover_url':_media_url(request,x['cover_image_id']) if x['cover_image_id'] else None} for x in items],
+            'total':count,'limit':limit,'offset':offset}

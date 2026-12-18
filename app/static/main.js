@@ -1,7 +1,7 @@
 'use strict';
 let token=sessionStorage.getItem('bio_session')||'';
 let currentArtist=null,artistOffset=0,artistQuery='',photos=[],photoIndex=0;
-let queueOffset=0,queueLimit=40,completedOffset=0,completedQuery='';
+let queueOffset=0,queueLimit=40,completedOffset=0,completedQuery='',completedFetchSequence=0;
 const $=id=>document.getElementById(id);
 const fmtBytes=n=>Number(n||0)>1e9?(n/1e9).toFixed(2)+' GB':(Number(n||0)/1e6).toFixed(1)+' MB';
 async function api(path,opt={}){
@@ -17,8 +17,8 @@ function showLogin(){$('login').classList.remove('hidden');$('app').classList.ad
 function showApp(){$('login').classList.add('hidden');$('app').classList.remove('hidden');navigate('overview');refresh();}
 $('loginForm').onsubmit=async e=>{e.preventDefault();$('loginError').className='error';$('loginError').textContent='';try{const data=await api('/api/login',{method:'POST',body:JSON.stringify({password:$('password').value})});token=data.token;sessionStorage.setItem('bio_session',token);$('password').value='';showApp();}catch(err){$('loginError').textContent=err.message;}};
 $('logout').onclick=async()=>{try{await api('/api/logout',{method:'POST'});}catch{}token='';sessionStorage.removeItem('bio_session');showLogin();};
-const subtitles={overview:'Live collection, image storage and provider status',artists:'Search, verify and review artist galleries',completed:'Artists successfully scraped and their saved images',settings:'Host detection, crawling schedule and storage',api:'Read-only API integration credentials'};
-function navigate(tab){for(const node of document.querySelectorAll('.panel'))node.classList.toggle('hidden',node.id!==tab);for(const b of document.querySelectorAll('.nav'))b.classList.toggle('active',b.dataset.tab===tab);$('pageTitle').textContent={overview:'Overview',artists:'Artists',completed:'Completed Artists',settings:'Connections & Settings',api:'API Access'}[tab];$('pageSubtitle').textContent=subtitles[tab];if(tab==='artists')loadArtists();if(tab==='completed')loadCompleted();if(tab==='api')loadConnection();}
+const subtitles={overview:'Live collection, image storage and provider status',artists:'Search, verify and review artist galleries',completed:'Browse completed artist galleries and search by name',settings:'Host detection, crawling schedule and storage',api:'Read-only API integration credentials'};
+function navigate(tab){for(const node of document.querySelectorAll('.panel'))node.classList.toggle('hidden',node.id!==tab);for(const b of document.querySelectorAll('.nav'))b.classList.toggle('active',b.dataset.tab===tab);$('pageTitle').textContent={overview:'Overview',artists:'Artists',completed:'Scraped Artists',settings:'Connections & Settings',api:'API Access'}[tab];$('pageSubtitle').textContent=subtitles[tab];if(tab==='artists')loadArtists();if(tab==='completed')loadCompleted();if(tab==='api')loadConnection();}
 for(const btn of document.querySelectorAll('.nav'))btn.onclick=()=>navigate(btn.dataset.tab);
 async function refresh(){try{
  const s=await api('/api/admin/status');$('statArtists').textContent=s.artist_count.toLocaleString();$('statImages').textContent=s.images.n.toLocaleString();$('statStorage').textContent=fmtBytes(s.images.bytes);$('statQueued').textContent=String(s.jobs.queued||0);$('waspTarget').textContent=s.detected_origin||'Auto: local Docker host port 8080';$('serviceBadge').textContent=s.detected_origin?'WASP connected · '+(s.detected_version||''):'Waiting for WASP';$('syncError').textContent=s.last_wasp_error||s.collection_error||'';$('syncDetails').textContent='Last WASP scan: '+(Number(s.last_wasp_sync)>0?new Date(Number(s.last_wasp_sync)*1000).toLocaleString():'Not yet scanned')+' · revision: '+(s.catalogue_revision||'none');$('serverUrl').value=s.source_url||'';$('autoCollect').checked=s.auto_collect;$('maxImages').value=s.max_images;
@@ -62,25 +62,36 @@ async function loadQueue(){
 $('queuePrev').onclick=()=>{queueOffset=Math.max(0,queueOffset-queueLimit);loadQueue().catch(e=>$('syncError').textContent=e.message);};
 $('queueNext').onclick=()=>{queueOffset+=queueLimit;loadQueue().catch(e=>$('syncError').textContent=e.message);};
 async function loadCompleted(){
+ const requestId=++completedFetchSequence;
  try{
   const data=await api('/api/admin/completed?'+new URLSearchParams({query:completedQuery,limit:50,offset:completedOffset}));
+  if(requestId!==completedFetchSequence)return;
   if(completedOffset>0&&!data.items.length&&data.total){completedOffset=Math.max(0,completedOffset-50);return loadCompleted();}
-  $('completedTotal').textContent=data.total.toLocaleString()+' completed artist'+(data.total===1?'':'s');
-  $('completedPageLabel').textContent=data.total?`Showing ${completedOffset+1}–${completedOffset+data.items.length} of ${data.total}`:'No completed artists';
+  $('completedTotal').textContent=data.total.toLocaleString()+' scraped artist'+(data.total===1?'':'s');
+  $('completedPageLabel').textContent=data.total?`Showing ${completedOffset+1}–${completedOffset+data.items.length} of ${data.total}`:'No scraped artists';
   $('completedPrev').disabled=completedOffset===0;
   $('completedNext').disabled=completedOffset+data.items.length>=data.total;
   $('completedList').replaceChildren();
-  if(!data.items.length)$('completedList').textContent='No scraped artists match this search yet.';
-  for(const artist of data.items){
-   const el=document.createElement('div');el.className='completed-row';
-   const details=document.createElement('div');details.className='completed-details';
-   const title=document.createElement('strong');title.textContent=artist.name;
-   const sub=document.createElement('small');sub.className='muted';sub.textContent=`${artist.image_count} saved images · ${artist.last_collected_at?'Last completed '+readableTime(artist.last_collected_at):'Photos already saved'}`;
-   details.append(title,sub);
-   const button=document.createElement('button');button.textContent='View gallery';button.onclick=async()=>{navigate('artists');await selectArtist(artist.id);};
-   el.append(details,button);$('completedList').append(el);
+  if(!data.items.length){
+   const empty=document.createElement('p');empty.className='scraped-empty muted';
+   empty.textContent=completedQuery?'No scraped artists match “'+completedQuery+'”.':'No artists have been scraped yet. Collected artists will appear here automatically.';
+   $('completedList').append(empty);return;
   }
- }catch(e){$('completedTotal').textContent=e.message;}
+  for(const artist of data.items){
+   const button=document.createElement('button');button.type='button';button.className='scraped-artist';button.title='Open '+artist.name+' gallery';
+   const portrait=document.createElement('span');portrait.className='scraped-portrait';
+   const initials=document.createElement('span');initials.className='scraped-initials';initials.textContent=artist.name.trim().slice(0,2).toUpperCase()||'?';portrait.append(initials);
+   if(artist.cover_url){
+    const img=document.createElement('img');img.src=artist.cover_url;img.alt='';img.loading='lazy';img.decoding='async';
+    img.addEventListener('error',()=>img.remove(),{once:true});portrait.append(img);
+   }
+   const name=document.createElement('strong');name.className='scraped-name';name.textContent=artist.name;
+   const count=document.createElement('small');count.className='muted';count.textContent=artist.image_count===1?'1 saved image':artist.image_count+' saved images';
+   button.append(portrait,name,count);
+   button.onclick=async()=>{navigate('artists');await selectArtist(artist.id);};
+   $('completedList').append(button);
+  }
+ }catch(e){if(requestId===completedFetchSequence){$('completedTotal').textContent='Unable to load scraped artists: '+e.message;$('completedList').replaceChildren();}}
 }
 let completedTimer=null;
 $('completedQuery').addEventListener('input',()=>{clearTimeout(completedTimer);completedTimer=setTimeout(()=>{completedOffset=0;completedQuery=$('completedQuery').value.trim();loadCompleted();},240);});

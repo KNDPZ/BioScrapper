@@ -82,8 +82,11 @@ def test_completed_list_with_matching_identity_and_saved_photos(monkeypatch,tmp_
         assert data['total']==2
         items={r['id']:r for r in data['items']}
         assert items[good]['image_count']==1
+        assert items[good]['cover_url'] and '/media/foo?' in items[good]['cover_url']
+        assert items[only_done]['cover_url'] is None
         assert items[only_done]['image_count']==0 and items[only_done]['last_collected_at']
         assert stale not in items
+        assert client.get('/api/admin/completed').status_code==401
         exact=client.get('/api/admin/completed?query=100%25',headers=headers).json()
         assert exact['total']==1 and exact['items'][0]['id']==good
         underscore=client.get('/api/admin/completed?query=Saved_',headers=headers).json()

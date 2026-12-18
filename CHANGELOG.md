@@ -1,5 +1,11 @@
 # Changelog
 
+## v0.1.3 — Searchable Scraped Artist Gallery
+- Scraped Artists replaces the completed-row list with an alphabetically sorted gallery of circular artist images, names, and saved-image counts.
+- Search input filters scraped artists by name, with debounce, pagination, and an empty-state message.
+- Cover images use signed local media URLs for the current verified artist identity; completed jobs without images get an initials placeholder.
+- Existing Scanned/Artists, Overview, connections, credentials, Portainer variables and downloaded images are unchanged.
+
 ## v0.1.2 — Completed Artists and Manual-Priority Queue
 - Completed Artists tab: searchable list of current-identity artists with saved photos or successful collections, with a View gallery action.
 - Overview shows WASP catalogue discovery, current running artist, provider cooldown, and the paginated collection queue.
