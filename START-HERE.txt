@@ -1,4 +1,4 @@
-BioScrapper v0.1.3 — searchable scraped artist gallery update
+BioScrapper v0.1.3a — scraped artist gallery + deployment fix
 
 1. Create a GitHub repository: KNDPZ/BioScrapper.
 2. Upload ALL files/folders from this project, including .github/workflows.
@@ -16,3 +16,5 @@ BioScrapper v0.1.3 — searchable scraped artist gallery update
 14. The app collects a maximum of 50 images per artist by default.
 
 IMPORTANT: This package does not update WASP. GitHub repo creation/upload and first image publication must be completed in your account.
+
+If the WebUI still says v0.1.1, the older Docker image is still running. Open the Portainer Git stack and use Pull and redeploy > Re-pull image and redeploy. Preserve the host folder setting.

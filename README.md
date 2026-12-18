@@ -90,3 +90,11 @@ The collector remains single-threaded and honors external provider cooldown/rate
 
 ## v0.1.3 — Scraped Artists gallery
 Use **Scraped Artists** in the left sidebar to see only artists with locally saved images or a completed scrape. Artist cards show round photos from BioScrapper storage and artist names; cards open the artist editor and photo gallery. Use the search box at the top of the tab to filter by name. Scraped Artists is alphabetical and paginated, with up to 50 cards per page. The normal artist catalogue and automatic/manual collection queue are unchanged.
+
+## v0.1.3a — Update deployment and stale assets
+
+- Ensure the running Docker image is updated. In Portainer > Stacks > BioScrapper (Git), select **Pull and redeploy**, with **Re-pull image and redeploy** enabled. Source uploads on GitHub alone will not update an already-running Docker container.
+- Both Compose files now declare `pull_policy: always` so explicit Compose redeploys fetch the current image.
+- Browser asset versions match the visible app version; `/health` also reports v0.1.3a.
+- Leave `BIOSCRAPPER_DOWNLOAD_HOST` unchanged and **do not remove your persistent /download data**.
+- The full ZIP has files at repository root (no extra BioScrapper parent directory). Extract and upload the root contents; preserve `.github/workflows`.

@@ -3,6 +3,7 @@ services:
   bioscrapper:
     # Image is published automatically by the GitHub Actions workflow.
     image: ghcr.io/kndpz/bioscrapper:latest
+    pull_policy: always
     container_name: bioscrapper
     restart: unless-stopped
     ports:

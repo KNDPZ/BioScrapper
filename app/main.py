@@ -30,7 +30,7 @@ async def lifespan(app:FastAPI):
     yield
     jobs.worker.close()
 
-app=FastAPI(title='BioScrapper',version='0.1.3',docs_url=None,redoc_url=None,openapi_url='/openapi.json',lifespan=lifespan)
+app=FastAPI(title='BioScrapper',version='0.1.3a',docs_url=None,redoc_url=None,openapi_url='/openapi.json',lifespan=lifespan)
 app.mount('/static',StaticFiles(directory=str(Path(__file__).parent/'static')),name='static')
 
 @app.middleware('http')
@@ -68,7 +68,7 @@ def home():
         'Cache-Control':'no-store'})
 
 @app.get('/health')
-def health():return {'status':'ok','app':'BioScrapper','version':'0.1.3'}
+def health():return {'status':'ok','app':'BioScrapper','version':'0.1.3a'}
 
 @app.post('/api/login')
 def login(payload:Login,request:Request):

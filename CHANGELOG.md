@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.1.3a — Deployment and asset-cache correction
+- Added Compose `pull_policy: always` for explicit redeploys and corrected JS/CSS cache versions.
+- Synchronized app version display, FastAPI version and `/health` version to 0.1.3a.
+- No database, password, collection, queue, API or storage changes.
+
 ## v0.1.3 — Searchable Scraped Artist Gallery
 - Scraped Artists replaces the completed-row list with an alphabetically sorted gallery of circular artist images, names, and saved-image counts.
 - Search input filters scraped artists by name, with debounce, pagination, and an empty-state message.
