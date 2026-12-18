@@ -1,14 +1,14 @@
-## v0.1.4 — Permanent Artist Information Bank
-
-- Store Last.fm biography and identity, top 100 globally ranked songs, top tags and similar artists as separate permanent identity-scoped SQLite records.
-- Display these records in the artist editor beneath manual identity fields, next to the picture gallery, including attribution links and retrieval dates.
-- Provide authenticated read API, on-demand queueing, manual refresh and confirmation-protected metadata deletion.
-- Deduplicate repeated requests; keep manual priority, give WASP on-demand lookups priority over automatic gallery work, and preserve saved data through provider errors.
-- Add an optional Portainer variable `LASTFM_API_KEY` to both Compose files without exposing a secret in the source.
-- Keep all previously saved photos, credentials, settings and existing WASP behavior intact.
-- Verified 32 automated tests offline; live Last.fm requests, Docker build and production redeploy remain unverified.
-
 # Changelog
+
+## v0.1.5 — HTML scraper for the permanent Artist Information Bank
+- Replace the upstream Last.fm JSON API metadata client with the existing gallery collector's HTML scraping workflow, derived from the user's `lastfm-p-dw.py` approach.
+- Fetch public artist biographies, top tracks, tags and similar artists from their respective Last.fm HTML pages with BeautifulSoup. No `LASTFM_API_KEY` required.
+- Share safe source access: allowlisted Last.fm pages, robots policy checks, request pacing, bounded HTML response, restricted redirects, refusal handling.
+- Keep previously saved metadata, gallery images, identity overrides and manual queue priority unchanged; preserve records on provider/selector failure.
+- Update UI settings, documentation, compose YAMLs, package/version markers. BioScrapper's **own read API key** remains in place for future WASP integration.
+- Offline automated tests: parser fixtures, cache and identity isolation, queue order, URL validation, robots checks, access refusals and regressions.
+- Not yet live-validated against Last.fm HTML or Portainer deployment.
+
 
 ## v0.1.3a — Deployment and asset-cache correction
 - Added Compose `pull_policy: always` for explicit redeploys and corrected JS/CSS cache versions.

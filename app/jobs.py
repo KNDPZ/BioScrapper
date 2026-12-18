@@ -83,18 +83,15 @@ class Worker:
                 result=information.collect_information(artist,force=bool(job.get('force_metadata')))
                 if result.get('retry_after'):
                     self.cooldown_until=max(self.cooldown_until,time.time()+result['retry_after'])
-                if result['status']=='not_configured':
-                    raise information.LastfmError('Configure LASTFM_API_KEY in Portainer to fetch artist information')
                 if result['status']=='partial' and not result['saved']:
                     raise information.LastfmError('Information request failed: '+str(result['errors'])[:220])
             else:
                 info_result={}
-                if information.configured():
-                    try:info_result=information.collect_information(artist,force=bool(job.get('force_metadata')))
-                    except Exception as exc:
-                        # Images and metadata are independent; do not discard either on partial failure.
-                        log.warning('Artist metadata failed for %s: %s',artist['name'],exc)
-                        info_result={'status':'error'}
+                try:info_result=information.collect_information(artist,force=bool(job.get('force_metadata')))
+                except Exception as exc:
+                    # Images and metadata are independent; do not discard either on partial failure.
+                    log.warning('Artist metadata failed for %s: %s',artist['name'],exc)
+                    info_result={'status':'error'}
                 if info_result.get('retry_after'):
                     self.cooldown_until=max(self.cooldown_until,time.time()+info_result['retry_after'])
                 result=provider.collect_artist(artist)

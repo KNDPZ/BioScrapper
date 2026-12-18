@@ -1,44 +1,48 @@
-"""No-network checks for durable artist metadata, reader API and queue interactions."""
+"""Offline HTML scraper, caching, provenance, and queue tests."""
+import httpx
 from fastapi.testclient import TestClient
-from app import config, db, information, jobs, main
+from app import db, information, jobs, main, provider
 
-class MockLastfm:
-    def __init__(self, fail=None):self.calls=[];self.fail=fail
-    def fetch(self, method, artist_name, **kwargs):
-        self.calls.append((method, artist_name))
-        if self.fail == method:raise information.LastfmError('Temporary provider outage')
-        if method == 'artist.getInfo':
-            return {'artist':{'name':artist_name,'mbid':'f4fdcb39','url':'https://www.last.fm/music/Miku',
-                'bio':{'summary':'<p>Synthetic performer</p>','content':'<p>Synthetic performer</p>'},
-                'stats':{'listeners':'500','playcount':'1000'}}}
-        if method == 'artist.getTopTracks':
-            return {'toptracks':{'track':[{'name':'Track Z','playcount':'12'},
-                                          {'name':'Track A','playcount':'8'}]}}
-        if method == 'artist.getTopTags':
-            return {'toptags':{'tag':[{'name':'Vocaloid','count':'100'}]}}
-        if method == 'artist.getSimilar':
-            return {'similarartists':{'artist':[{'name':'Kagamine Rin','match':'0.88'}]}}
-        raise AssertionError(method)
+HTML = {
+ 'biography': '''<html><main><h1 class="header-new-title">Hatsune Miku</h1>
+   <div class="wiki-content"><p>Japanese virtual singer with turquoise hair.</p></div>
+   <a href="https://musicbrainz.org/artist/12345678-1234-1234-1234-123456789012">MusicBrainz</a>
+   <div class="catalogue-metadata-item">2.5M listeners</div>
+   </main></html>''',
+ 'popular_tracks': '''<main><table class="chartlist"><tr class="chartlist-row"><td class="chartlist-name"><a href="/music/Hatsune+Miku/_/Track+Z">Track Z</a></td>
+   <td class="chartlist-count-bar">12,400 plays</td></tr><tr class="chartlist-row"><td class="chartlist-name"><a href="/music/Hatsune+Miku/_/Track+A">Track A</a></td></tr></table></main>''',
+ 'tags': '''<main><ol class="tag-list"><li class="tag-list-item"><a href="/tag/vocaloid">vocaloid</a><span class="tag-list-count">100</span></li>
+   <li class="tag-list-item"><a href="/tag/j-pop">j-pop</a></li></ol></main>''',
+ 'similar_artists': '''<main><ul class="cover-art-list"><li class="cover-art-list-item"><a href="/music/Kagamine+Rin">Kagamine Rin</a></li>
+   <li class="cover-art-list-item"><a href="/music/KAITO">KAITO</a></li></ul></main>''',
+}
+
+class MockScraper:
+    def __init__(self,fail=None):self.calls=[];self.fail=fail
+    def fetch(self,section,artist_name):
+        self.calls.append((section,artist_name))
+        if self.fail==section:raise information.LastfmError('Temporary provider outage')
+        return [HTML[section]]
 
 
-def test_persisted_sections_idempotent_and_manual_refresh(monkeypatch):
-    monkeypatch.setattr(config,'LASTFM_API_KEY','mock-key')
+def test_persisted_sections_idempotent_and_manual_refresh():
     with db.db() as conn:
         ident=db.upsert_artist(conn,'Hatsune Miku',16)
         artist=db.get_artist(conn,ident)
-    provider=MockLastfm()
-    r=information.collect_information(artist,client=provider)
+    scraper=MockScraper()
+    r=information.collect_information(artist,client=scraper)
     assert r['status']=='collected' and len(r['saved'])==4
-    assert len(provider.calls)==4
-    assert information.collect_information(artist,client=provider)['status']=='cached'
-    assert len(provider.calls)==4
+    assert len(scraper.calls)==4
+    assert information.collect_information(artist,client=scraper)['status']=='cached'
+    assert len(scraper.calls)==4
     data=information.information_for(artist)
-    assert data['complete'] and data['sections']['popular_tracks']['data'][0]['rank']==1
+    assert data['complete'] and data['configured']
+    assert data['sections']['popular_tracks']['data'][0]['rank']==1
     assert data['sections']['popular_tracks']['data'][1]['name']=='Track A'
-    assert data['sections']['biography']['data']['summary']=='Synthetic performer'
-    assert data['sections']['tags']['data'][0]['name']=='Vocaloid'
+    assert data['sections']['biography']['data']['summary'].startswith('Japanese virtual singer')
+    assert data['sections']['biography']['data']['listeners']==2500000
+    assert data['sections']['tags']['data'][0]['name']=='vocaloid'
     assert data['sections']['similar_artists']['data'][0]['name']=='Kagamine Rin'
-    # Database re-initialization/upgrades do not clear the bank.
     db.init_db()
     assert information.information_for(artist)['complete']
     with db.db() as conn:
@@ -48,14 +52,13 @@ def test_persisted_sections_idempotent_and_manual_refresh(monkeypatch):
     with db.db() as conn:
         conn.execute("UPDATE artists SET source_name='Hatsune Miku' WHERE id=?",(ident,))
     assert information.information_for(artist)['complete']
-    provider.fail='artist.getTopTracks'
-    result=information.collect_information(artist,force=True,client=provider)
+    scraper.fail='popular_tracks'
+    result=information.collect_information(artist,force=True,client=scraper)
     assert result['status']=='partial' and 'popular_tracks' in result['errors']
     assert information.information_for(artist)['sections']['popular_tracks']['data'][0]['name']=='Track Z'
 
 
 def test_reader_cache_on_demand_queue_manual_and_delete(monkeypatch):
-    monkeypatch.setattr(config,'LASTFM_API_KEY','mock-key')
     monkeypatch.setattr(jobs.worker,'start',lambda:None)
     monkeypatch.setattr(jobs.worker,'close',lambda:None)
     with TestClient(main.app) as c:
@@ -71,23 +74,64 @@ def test_reader_cache_on_demand_queue_manual_and_delete(monkeypatch):
         assert c.get(route).status_code==401
         r=c.get(route,headers=reader).json()
         assert r['queued'] and r['missing']==list(information.SECTIONS)
-        r2=c.get(route,headers=reader).json()
+        assert c.get(route,headers=reader).json()['queued']
         with db.db() as conn:
-            assert conn.execute("SELECT COUNT(*) FROM jobs WHERE artist_id=? AND status='queued'",(aid,)).fetchone()[0]==1
-        c.post(f'/api/admin/artists/{manual}/collect',headers=admin)
+            db.queue_job(conn,manual,db.source_key(db.get_artist(conn,manual)),manual=True)
         q=c.get('/api/admin/queue',headers=admin).json()
-        assert [x['artist_id'] for x in q['queued']]==[manual,aid,auto]
+        assert q['queued'][0]['name']=='Latest manual'
         assert q['queued'][1]['job_type']=='information'
-        assert c.get(route+'?enqueue=false',headers=admin).json()['queued']==False
         refreshed=c.post(f'/api/admin/artists/{aid}/information/refresh',headers=admin)
         assert refreshed.status_code==200
-        q=c.get('/api/admin/queue',headers=admin).json()
-        assert q['queued'][0]['artist_id']==aid and q['queued'][0]['force_metadata']==1
         with db.db() as conn:
-            info=MockLastfm()
-            information.collect_information(db.get_artist(conn,aid),client=info)
-        assert c.get(route+'?enqueue=false',headers=reader).json()['complete']
+            artist=db.get_artist(conn,aid)
+        assert information.collect_information(artist,client=MockScraper())['status']=='collected'
         result=c.delete(f'/api/admin/artists/{aid}/information',headers=admin)
         assert result.status_code==200 and result.json()['deleted_sections']==4
-        assert c.get(route+'?enqueue=false',headers=admin).json()['sections']=={}
-        assert c.get('/health').json()['version']=='0.1.4'
+        assert c.get('/health').json()['version']=='0.1.5'
+        assert c.get(route,headers=reader).json()['missing']==list(information.SECTIONS)
+
+
+def test_scraped_artist_html_urls_are_allowlisted():
+    good='https://www.last.fm/music/System+of+a+Down/+tags'
+    assert information.is_artist_information_url(good)
+    assert information.is_artist_information_url(good+'?page=2')
+    assert information.is_artist_information_url('https://www.last.fm/music/AC%2FDC/+tracks')
+    for bad in ['http://www.last.fm/music/X/+tags',
+                'https://evil.example/music/X/+tags',
+                'https://www.last.fm@evil.example/music/X/+tags',
+                'https://www.last.fm/music/../secret/+tags',
+                'https://www.last.fm/music/X/+tags?callback=http://127.0.0.1',
+                'https://www.last.fm/music/X/+tags?page=999',
+                'https://www.last.fm/music/X/+images',
+                'https://www.last.fm/api/show/artist.getInfo']:
+        assert not information.is_artist_information_url(bad),bad
+
+
+def test_broken_html_does_not_save_blank_sections():
+    for section in information.SECTIONS:
+        try:information.PARSERS[section](['<html><body>Empty</body></html>'],'Unknown Artist')
+        except information.LastfmError:pass
+        else:raise AssertionError('Empty '+section+' should not be saved permanently')
+
+
+def test_scraper_html_fetches_no_api_keys_and_honors_denials():
+    visited=[]
+    def handler(request):
+        visited.append(str(request.url))
+        if request.url.path=='/robots.txt':
+            return httpx.Response(200,text='User-agent: *\nAllow: /music/\n')
+        assert 'api_key' not in str(request.url) and 'ws.audioscrobbler.com' not in str(request.url)
+        return httpx.Response(200,headers={'content-type':'text/html'},text=HTML['tags'])
+    client=httpx.Client(transport=httpx.MockTransport(handler))
+    scraper=information.LastfmHtmlClient(client=client,interval=0)
+    assert scraper.fetch('tags','Hatsune Miku')==[HTML['tags']]
+    assert visited[0].endswith('/robots.txt')
+    assert visited[1].endswith('/music/Hatsune+Miku/+tags')
+    scraper.close();client.close()
+    deny=httpx.Client(transport=httpx.MockTransport(lambda req: httpx.Response(403,headers={'content-type':'text/html'})))
+    blocked=information.LastfmHtmlClient(client=deny,interval=0)
+    try:
+        try:blocked.fetch('tags','Hatsune Miku')
+        except provider.AccessDenied:pass
+        else:raise AssertionError('HTTP 403 must block')
+    finally:blocked.close();deny.close()

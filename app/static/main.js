@@ -21,7 +21,7 @@ const subtitles={overview:'Live collection, image storage and provider status',a
 function navigate(tab){for(const node of document.querySelectorAll('.panel'))node.classList.toggle('hidden',node.id!==tab);for(const b of document.querySelectorAll('.nav'))b.classList.toggle('active',b.dataset.tab===tab);$('pageTitle').textContent={overview:'Overview',artists:'Artists',completed:'Scraped Artists',settings:'Connections & Settings',api:'API Access'}[tab];$('pageSubtitle').textContent=subtitles[tab];if(tab==='artists')loadArtists();if(tab==='completed')loadCompleted();if(tab==='api')loadConnection();}
 for(const btn of document.querySelectorAll('.nav'))btn.onclick=()=>navigate(btn.dataset.tab);
 async function refresh(){try{
- const s=await api('/api/admin/status');$('statArtists').textContent=s.artist_count.toLocaleString();$('statImages').textContent=s.images.n.toLocaleString();$('statStorage').textContent=fmtBytes(s.images.bytes);$('statQueued').textContent=String(s.jobs.queued||0);$('waspTarget').textContent=s.detected_origin||'Auto: local Docker host port 8080';$('serviceBadge').textContent=s.detected_origin?'WASP connected · '+(s.detected_version||''):'Waiting for WASP';$('syncError').textContent=s.last_wasp_error||s.collection_error||'';$('syncDetails').textContent='Last WASP scan: '+(Number(s.last_wasp_sync)>0?new Date(Number(s.last_wasp_sync)*1000).toLocaleString():'Not yet scanned')+' · revision: '+(s.catalogue_revision||'none');$('serverUrl').value=s.source_url||'';$('autoCollect').checked=s.auto_collect;$('maxImages').value=s.max_images;$('lastfmConnectionStatus').textContent=s.lastfm_configured?'Last.fm API configured · metadata can be collected and reused.':'Last.fm API not configured · add LASTFM_API_KEY to Portainer environment variables, then redeploy.';
+ const s=await api('/api/admin/status');$('statArtists').textContent=s.artist_count.toLocaleString();$('statImages').textContent=s.images.n.toLocaleString();$('statStorage').textContent=fmtBytes(s.images.bytes);$('statQueued').textContent=String(s.jobs.queued||0);$('waspTarget').textContent=s.detected_origin||'Auto: local Docker host port 8080';$('serviceBadge').textContent=s.detected_origin?'WASP connected · '+(s.detected_version||''):'Waiting for WASP';$('syncError').textContent=s.last_wasp_error||s.collection_error||'';$('syncDetails').textContent='Last WASP scan: '+(Number(s.last_wasp_sync)>0?new Date(Number(s.last_wasp_sync)*1000).toLocaleString():'Not yet scanned')+' · revision: '+(s.catalogue_revision||'none');$('serverUrl').value=s.source_url||'';$('autoCollect').checked=s.auto_collect;$('maxImages').value=s.max_images;$('lastfmConnectionStatus').textContent='Last.fm HTML scraper enabled · no API key required. Stored information is reused until manually refreshed or deleted.';
  await loadQueue();
  if(!$('completed').classList.contains('hidden'))await loadCompleted();
  if(currentArtist&&!$('artistEditor').classList.contains('hidden')&&!$('artists').classList.contains('hidden'))await loadArtistInfo();
@@ -153,7 +153,7 @@ async function loadArtistInfo(){
   if(!currentArtist||currentArtist.id!==artistId)return;
   root.replaceChildren();
   $('infoBankStatus').textContent=r.complete?'All sections saved':(4-r.missing.length)+'/4 saved';
-  $('infoBankMessage').textContent=r.configured?(r.queued?'Missing sections queued for collection. Previously stored records remain available.':r.running?'Collection is running. Stored sections will appear automatically.':'Cache stays until deleted manually. Refresh is administrator-controlled.'):'Set LASTFM_API_KEY in Portainer to start collecting artist information. Images continue to work without it.';
+  $('infoBankMessage').textContent=r.queued?'Missing sections queued for HTML collection. Previously stored records remain available.':r.running?'HTML collection is running. Stored sections will appear automatically.':'Cache stays until deleted manually. Refresh is administrator-controlled.';
   const section=r.sections||{};
   const bio=section.biography;
   const bioNode=infoElement('div');
@@ -163,7 +163,8 @@ async function loadArtistInfo(){
   else bioNode.append(infoElement('p','No biography saved yet.','small muted'));
   if(bio){
    const stats=infoElement('div',undefined,'info-stats');
-   stats.append(infoElement('span',`${Number(bio.data.listeners||0).toLocaleString()} Last.fm listeners`), infoElement('span',`${Number(bio.data.playcount||0).toLocaleString()} Last.fm scrobbles`));
+   if(Number(bio.data.listeners)>0)stats.append(infoElement('span',`${Number(bio.data.listeners).toLocaleString()} Last.fm listeners`));
+   if(Number(bio.data.playcount)>0)stats.append(infoElement('span',`${Number(bio.data.playcount).toLocaleString()} Last.fm scrobbles`));
    if(bio.data.mbid)stats.append(infoElement('span','MBID: '+bio.data.mbid));
    bioNode.append(stats);
   }
@@ -171,7 +172,7 @@ async function loadArtistInfo(){
   const tracks=section.popular_tracks;
   const tracksNode=infoElement('div');
   if(tracks&&tracks.data.length){const list=infoElement('ol',undefined,'info-track-list');
-   for(const track of tracks.data.slice(0,20)){const li=infoElement('li');li.append(infoElement('span',track.name),infoElement('small',Number(track.playcount||0).toLocaleString()+' Last.fm plays','muted'));list.append(li);}tracksNode.append(list);
+   for(const track of tracks.data.slice(0,20)){const li=infoElement('li');li.append(infoElement('span',track.name),infoElement('small',Number(track.playcount||0)>0?Number(track.playcount).toLocaleString()+' Last.fm plays':'Ranked on Last.fm','muted'));list.append(li);}tracksNode.append(list);
    tracksNode.append(infoElement('p','WASP will match these against playable HIVE songs and keep HIVE play counts visible.','small muted'));
   }else tracksNode.append(infoElement('p',tracks?'No top tracks returned.':'No top-track rankings saved yet.','small muted'));
   root.append(infoSection('Popular tracks — Last.fm order',tracks,tracksNode));

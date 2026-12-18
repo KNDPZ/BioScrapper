@@ -1,9 +1,9 @@
-BioScrapper v0.1.4 — Artist Information Bank
+BioScrapper v0.1.5 — Artist Information Bank
 
 1. Extract the FULL-GITHUB-ROOT-READY ZIP and upload its files/folders directly to the BioScrapper GitHub repository root (preserve .github/workflows).
-2. In Portainer Stack environment variables, keep BIOSCRAPPER_DOWNLOAD_HOST pointed at the SAME persistent folder; add LASTFM_API_KEY with your Last.fm API key.
+2. In Portainer Stack environment variables, keep BIOSCRAPPER_DOWNLOAD_HOST pointed at the SAME persistent folder; no Last.fm API key is needed.
 3. Confirm GitHub Actions publishes the new :latest image; then in Portainer choose Re-pull image and redeploy.
-4. Verify http://YOUR_SERVER_IP:8787/health reports version 0.1.4, and footer shows v0.1.4. Hard-refresh the browser if needed.
+4. Verify http://YOUR_SERVER_IP:8787/health reports version 0.1.5, and footer shows v0.1.5. Hard-refresh the browser if needed.
 5. In BioScrapper > Artists, click an artist to see the information bank below the identity fields, beside the photo gallery. If metadata is missing, a background job is queued. The panel refreshes periodically.
 6. Use Refresh information or Delete saved information as needed. Existing pictures and manual biographies stay intact.
 

@@ -30,7 +30,7 @@ async def lifespan(app:FastAPI):
     yield
     jobs.worker.close()
 
-app=FastAPI(title='BioScrapper',version='0.1.4',docs_url=None,redoc_url=None,openapi_url='/openapi.json',lifespan=lifespan)
+app=FastAPI(title='BioScrapper',version='0.1.5',docs_url=None,redoc_url=None,openapi_url='/openapi.json',lifespan=lifespan)
 app.mount('/static',StaticFiles(directory=str(Path(__file__).parent/'static')),name='static')
 
 @app.middleware('http')
@@ -68,7 +68,7 @@ def home():
         'Cache-Control':'no-store'})
 
 @app.get('/health')
-def health():return {'status':'ok','app':'BioScrapper','version':'0.1.4'}
+def health():return {'status':'ok','app':'BioScrapper','version':'0.1.5'}
 
 @app.post('/api/login')
 def login(payload:Login,request:Request):
@@ -193,7 +193,6 @@ def refresh_information(artist_id:str,_=Depends(admin)):
     with store.db() as conn:
         a=store.get_artist(conn,artist_id)
         if not a:raise HTTPException(404,'Artist not found')
-        if not information.configured():raise HTTPException(409,'Set LASTFM_API_KEY in Portainer first')
         jid=store.queue_job(conn,artist_id,store.source_key(a),manual=True,
             job_type='information',force_metadata=True)
     jobs.worker.wakeup.set()

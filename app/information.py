@@ -1,21 +1,24 @@
-"""Persistent, identity-scoped Last.fm artist information bank.
+"""Persistent Last.fm artist information from PUBLIC HTML pages, never the API.
 
-Records never expire automatically. A failed section fetch never destroys older data.
-The WASP reader API can queue missing data for background collection.
+The gallery collector was based on the user-supplied lastfm-p-dw.py script.
+We reuse its BeautifulSoup + restricted HTML fetch pipeline for artist metadata.
+Successful sections are never automatically refetched or deleted. Errors
+leave previous copies untouched; administrator refresh is explicit.
 """
 from __future__ import annotations
 import html
 import json
 import logging
-import time
-from urllib.parse import quote_plus
-import httpx
+import re
+from urllib.parse import parse_qs, quote_plus, unquote, unquote_plus, urljoin, urlsplit
 from bs4 import BeautifulSoup
-from . import config, db as store
+from . import db as store, provider
 
 LOG = logging.getLogger('bioscrapper.information')
 SECTIONS = ('biography', 'popular_tracks', 'tags', 'similar_artists')
-API_URL = 'https://ws.audioscrobbler.com/2.0/'
+SECTION_PATHS = {'biography': '', 'popular_tracks': '/+tracks', 'tags': '/+tags',
+                 'similar_artists': '/+similar'}
+LIMITS = {'biography': 1, 'popular_tracks': 100, 'tags': 75, 'similar_artists': 40}
 
 class LastfmError(Exception):
     pass
@@ -25,15 +28,46 @@ class RateLimited(LastfmError):
 
 
 def configured():
-    return bool(config.LASTFM_API_KEY.strip())
+    """HTML scraper needs no Last.fm API key."""
+    return True
 
 
 def artist_page(name):
+    name = str(name or '').strip()
+    if not name or len(name)>200 or any(ord(c)<32 for c in name):
+        raise ValueError('Artist name missing or invalid')
     return 'https://www.last.fm/music/' + quote_plus(name, safe='')
 
 
+def section_url(section, name):
+    if section not in SECTION_PATHS: raise ValueError('Unknown information section')
+    return artist_page(name) + SECTION_PATHS[section]
+
+
+def is_artist_information_url(url):
+    """Block SSRF, redirects off-host, and arbitrary paths/query strings."""
+    try:
+        p=urlsplit(url)
+        if p.scheme!='https' or p.hostname not in provider.SITE_HOSTS or p.username or p.password or p.port not in (None,443) or p.fragment:
+            return False
+        m=re.fullmatch(r'/music/([^/]{1,600})(?:/\+(tracks|tags|similar))?',p.path)
+        if not m: return False
+        name=unquote_plus(m.group(1))
+        if not name or len(name)>200 or '..' in name or any(ord(x)<32 for x in name):
+            return False
+        if p.query:
+            if m.group(2) not in ('tracks','tags','similar'): return False
+            q=parse_qs(p.query,keep_blank_values=True)
+            if set(q)!={'page'} or len(q['page'])!=1: return False
+            value=q['page'][0]
+            if not value.isdecimal() or not 1<=int(value)<=10:return False
+        return True
+    except (TypeError,ValueError,OverflowError):
+        return False
+
+
 def information_for(artist):
-    """Return only information matching the artist's CURRENT verified identity."""
+    """Read only metadata for the CURRENT verified artist identity."""
     key = store.source_key(artist)
     with store.db() as conn:
         rows = conn.execute("""SELECT section, data, source_url, fetched_at FROM artist_information
@@ -43,152 +77,222 @@ def information_for(artist):
     return {
         'artist_id': artist['id'], 'artist_name': artist['name'],
         'verified_provider_name': artist['source_name'], 'identity_status': artist['identity_status'],
-        'configured': configured(), 'sections': entries,
+        'configured': True, 'sections': entries,
         'missing': [section for section in SECTIONS if section not in entries],
         'complete': all(section in entries for section in SECTIONS),
         'manual_biography': artist['bio'], 'manual_biography_source': artist['bio_source'],
-        'source': 'Last.fm', 'permanent_storage': True,
+        'source': 'Last.fm public artist pages (HTML)', 'permanent_storage': True,
     }
 
 
-def _clean_bio(value):
-    text = BeautifulSoup(html.unescape(str(value or '')), 'html.parser').get_text(' ', strip=True)
-    # Remove the Last.fm boilerplate and preserve source URL separately.
-    if text.endswith('Read more on Last.fm'):
-        text = text[:-len('Read more on Last.fm')].strip()
-    return text[:16000]
+def _text(node,limit=16000):
+    if node is None:return ''
+    if hasattr(node,'get_text'):
+        return re.sub(r'\s+',' ',html.unescape(node.get_text(' ',strip=True))).strip()[:limit]
+    return re.sub(r'\s+',' ',html.unescape(str(node))).strip()[:limit]
 
 
-def _num(value):
-    try: return int(value)
-    except (TypeError, ValueError): return 0
+def _num(text):
+    m=re.search(r'([\d,.]+)\s*([KMB])?',str(text or ''),re.I)
+    if not m:return 0
+    try:
+        n=float(m.group(1).replace(',',''))
+        unit=(m.group(2) or '').upper()
+        return int(n*{'K':1_000,'M':1_000_000,'B':1_000_000_000}.get(unit,1))
+    except ValueError:return 0
 
 
-def _items(value):
-    if isinstance(value, list): return value
-    if isinstance(value, dict): return [value]
-    return []
+def _absolute(href,page):
+    result=urljoin(page,html.unescape(str(href or '')))
+    p=urlsplit(result)
+    if p.scheme=='https' and p.hostname in provider.SITE_HOSTS and not p.username and not p.password and p.port in (None,443):
+        return result[:900]
+    return ''
 
 
-class LastfmClient:
-    def __init__(self, client=None, interval=None):
-        self.client = client or httpx.Client(timeout=config.SOURCE_TIMEOUT, follow_redirects=False)
-        self.owned = client is None
-        self.interval = config.SOURCE_REQUEST_INTERVAL if interval is None else interval
-        self.last_request = 0.0
-
-    def close(self):
-        if self.owned: self.client.close()
-
-    def fetch(self, method, artist_name, **params):
-        if not configured(): raise LastfmError('LASTFM_API_KEY is not configured')
-        interval_left = self.interval - (time.monotonic() - self.last_request)
-        if interval_left > 0: time.sleep(interval_left)
-        self.last_request = time.monotonic()
-        query = {'method': method, 'artist': artist_name, 'api_key': config.LASTFM_API_KEY,
-                 'format': 'json', 'autocorrect': '0', **params}
-        try:
-            response = self.client.get(API_URL, params=query,
-                headers={'Accept': 'application/json', 'User-Agent': 'BioScrapper/0.1.4 (artist information bank)'},
-                follow_redirects=False)
-        except httpx.HTTPError as exc:
-            raise LastfmError('Last.fm connection failed') from exc
-        if response.status_code in (429, 503): raise RateLimited('Last.fm temporarily rate limited or unavailable')
-        if response.status_code != 200: raise LastfmError('Last.fm returned HTTP ' + str(response.status_code))
-        if len(response.content) > 2_000_000: raise LastfmError('Last.fm response exceeds size limit')
-        try: data = response.json()
-        except ValueError as exc: raise LastfmError('Last.fm returned invalid JSON') from exc
-        if not isinstance(data, dict): raise LastfmError('Last.fm response is not an object')
-        if 'error' in data:
-            error = str(data.get('error'))
-            detail = 'Last.fm error ' + error + ': ' + str(data.get('message', 'Unknown error'))[:150]
-            if error == '29': raise RateLimited(detail)
-            raise LastfmError(detail)
-        return data
+def _markup(page_html):
+    soup=BeautifulSoup(page_html,'html.parser')
+    for item in soup.select('script,style,noscript'):
+        item.decompose()
+    return soup
 
 
-def parse_section(section, payload, name):
-    base = artist_page(name)
-    if section == 'biography':
-        row = payload.get('artist', {})
-        if not isinstance(row, dict): raise LastfmError('Missing artist information')
-        biography = row.get('bio', {}) or {}
-        stats = row.get('stats', {}) or {}
-        return {'summary': _clean_bio(biography.get('summary', '')),
-                'content': _clean_bio(biography.get('content', '')),
-                'name': str(row.get('name', name))[:200],
-                'mbid': str(row.get('mbid', ''))[:60],
-                'listeners': _num(stats.get('listeners')), 'playcount': _num(stats.get('playcount')),
-                'url': str(row.get('url') or base)[:900]}
-    if section == 'popular_tracks':
-        raw = payload.get('toptracks', {}).get('track', [])
-        return [{'rank': i + 1, 'name': str(x.get('name', ''))[:300],
-                 'playcount': _num(x.get('playcount')), 'listeners': _num(x.get('listeners')),
-                 'url': str(x.get('url', ''))[:900]}
-                for i, x in enumerate(_items(raw)[:100]) if isinstance(x, dict) and x.get('name')]
-    if section == 'tags':
-        raw = payload.get('toptags', {}).get('tag', [])
-        return [{'name': str(x.get('name', ''))[:120], 'count': _num(x.get('count')),
-                 'url': str(x.get('url', ''))[:900]}
-                for x in _items(raw)[:75] if isinstance(x, dict) and x.get('name')]
-    if section == 'similar_artists':
-        raw = payload.get('similarartists', {}).get('artist', [])
-        return [{'name': str(x.get('name', ''))[:200], 'mbid': str(x.get('mbid', ''))[:60],
-                 'match': float(x.get('match') or 0), 'url': str(x.get('url', ''))[:900]}
-                for x in _items(raw)[:40] if isinstance(x, dict) and x.get('name')]
-    raise ValueError('Unknown artist information section')
+def _biography(pages,name):
+    soup=_markup(pages[0]);url=section_url('biography',name)
+    for selector in ('.wiki-content', '.wiki-block-inner', '.wiki-block .wiki-content',
+                     '[itemprop="description"]', '.artist-wiki', '.wiki-block'):
+        element=soup.select_one(selector)
+        if element and _text(element):
+            text=_text(element)
+            # Strip generic footer text, but retain actual artist biography.
+            text=re.sub(r'\s*Read more on Last\.fm\s*$', '', text, flags=re.I)
+            break
+    else:
+        meta=soup.select_one('meta[name="description"]')
+        text=_text(meta.get('content','') if meta else '')
+        # Avoid mistaking generic site navigation for a biographical description.
+        if 'listen' in text[:30].lower() and 'music' in text[:90].lower():text=''
+    if not text:
+        raise LastfmError('Artist biography not found in page HTML; selector may have changed')
+    artist_name=_text(soup.select_one('h1.header-new-title, h1.artist-header, h1'),200) or name
+    mbid=''
+    for a in soup.select('a[href*="musicbrainz.org/artist/"]'):
+        m=re.search(r'musicbrainz\.org/artist/([0-9a-f-]{36})',a.get('href',''),re.I)
+        if m:mbid=m.group(1);break
+    # Artist statistics are optional and may be absent on newer page layouts.
+    listeners=0;playcount=0
+    for elem in soup.select('.catalogue-metadata-item, .header-metadata-item, .artist-header-stats li'):
+        text_part=_text(elem,200)
+        if re.search(r'listeners?',text_part,re.I):listeners=_num(text_part)
+        if re.search(r'(?:scrobbles|plays)',text_part,re.I):playcount=_num(text_part)
+    return {'summary':text[:1200], 'content':text[:16000], 'name':artist_name,
+            'mbid':mbid, 'listeners':listeners, 'playcount':playcount, 'url':url}
 
 
-METHODS = {'biography': 'artist.getInfo', 'popular_tracks': 'artist.getTopTracks',
-           'tags': 'artist.getTopTags', 'similar_artists': 'artist.getSimilar'}
+def _popular_tracks(pages,name):
+    base=section_url('popular_tracks',name)
+    out=[];seen=set()
+    for body in pages:
+        soup=_markup(body)
+        rows=soup.select('.chartlist-row') or soup.select('table.chartlist tbody tr') or soup.select('.chartlist > li')
+        for row in rows:
+            track=row.select_one('.chartlist-name a[href], .chartlist-name')
+            if track is None:continue
+            title=_text(track,300)
+            if not title or title.casefold() in seen:continue
+            href=track.get('href') if track.name=='a' else ((track.select_one('a[href]') or {}).get('href',''))
+            if href and '/_/' not in unquote(href):continue
+            seen.add(title.casefold())
+            counts=row.select_one('.chartlist-count-bar, .chartlist-count-bar-value, .chartlist-count')
+            count_text=_text(counts,120)
+            out.append({'rank':len(out)+1, 'name':title, 'playcount':_num(count_text),
+                        'listeners':0, 'url':_absolute(href,base)})
+            if len(out)>=100:return out
+    if not out:raise LastfmError('Popular-track rows not found in Last.fm HTML')
+    return out
+
+
+def _tags(pages,name):
+    base=section_url('tags',name)
+    out=[];seen=set()
+    for body in pages:
+        soup=_markup(body)
+        main=soup.select_one('main') or soup
+        tags=main.select('.tag-list-item') or main.select('.tag-list > li') or main.select('.tag-list a[href]')
+        for tag in tags:
+            a=tag if tag.name=='a' else tag.select_one('a[href]')
+            if not a:continue
+            href=a.get('href','')
+            if '/tag/' not in unquote(href):continue
+            label=_text(a,120)
+            if not label or label.casefold() in seen:continue
+            seen.add(label.casefold())
+            popularity=tag.select_one('.tag-list-count, .tag-list-item-count') if tag.name!='a' else None
+            out.append({'name':label, 'count':_num(_text(popularity,60)), 'url':_absolute(href,base)})
+            if len(out)>=75:return out
+    if not out:raise LastfmError('Artist tags not found in Last.fm HTML')
+    return out
+
+
+def _similar(pages,name):
+    base=section_url('similar_artists',name)
+    out=[];seen=set();artist_key=name.casefold()
+    for body in pages:
+        soup=_markup(body)
+        main=soup.select_one('main') or soup
+        cards=main.select('.similar-artists-item, .artist-list-item, .cover-art-list-item, .similar-artists li')
+        for card in cards:
+            # Prefer title-specific anchors, not cover-art image alt descriptions.
+            a=card.select_one('a[href^="/music/"], a[href*="last.fm/music/"]')
+            if a is None:continue
+            href=a.get('href','')
+            url=_absolute(href,base)
+            if not url:continue
+            path=urlsplit(url).path
+            m=re.search(r'/music/([^/]+)$',path)
+            if not m:continue
+            parsed=unquote_plus(m.group(1)).strip()
+            title=_text(a,200) or _text(card.select_one('.cover-art-list-name, .artist-list-name'),200) or parsed
+            if title.casefold() in seen or title.casefold()==artist_key:continue
+            seen.add(title.casefold())
+            out.append({'name':title[:200], 'mbid':'', 'match':0.0, 'url':url})
+            if len(out)>=40:return out
+    if not out:raise LastfmError('Similar artists not found in Last.fm HTML')
+    return out
+
+
+PARSERS={'biography':_biography,'popular_tracks':_popular_tracks,
+         'tags':_tags,'similar_artists':_similar}
+
+
+def _next_page(html_text,base,current):
+    soup=BeautifulSoup(html_text,'html.parser')
+    for a in soup.select('a.pagination-next[href], .pagination-next a[href], a[rel="next"][href]'):
+        href=urljoin(base,a['href'])
+        if not is_artist_information_url(href):continue
+        if urlsplit(href).path!=urlsplit(base).path:continue
+        query=parse_qs(urlsplit(href).query)
+        if query.get('page')==[str(current+1)]:return href
+    return ''
+
+
+class LastfmHtmlClient:
+    """HTML metadata adapter sharing the image scraper's safe fetch pipeline."""
+    def __init__(self,client=None,interval=None):
+        self.provider=provider.Provider(client=client,interval=interval)
+
+    def close(self):self.provider.close()
+
+    def fetch(self,section,artist_name):
+        url=section_url(section,artist_name)
+        pages=[]
+        for page in range(1,6):
+            page_url=url if page==1 else next_url
+            body=self.provider.request_artist_page(page_url)
+            pages.append(body)
+            if section=='biography':break
+            next_url=_next_page(body,url,page)
+            if not next_url:break
+        return pages
 
 
 def collect_information(artist, *, force=False, client=None):
-    """Fetch missing sections only (unless force), commit one section at a time.
-
-    A metadata error does not remove any earlier data. Can run independently of images.
-    """
-    if not configured(): return {'status': 'not_configured', 'saved': [], 'errors': {}}
-    identity = store.source_key(artist)
-    existing = information_for(artist)['sections']
-    missing = [key for key in SECTIONS if force or key not in existing]
-    if not missing: return {'status': 'cached', 'saved': [], 'errors': {}}
-    own = client is None
-    client = client or LastfmClient()
-    saved = []
-    errors = {}
-    retry_after = 0
+    """Save valid sections independently; never overwrite on a failed request."""
+    identity=store.source_key(artist)
+    existing=information_for(artist)['sections']
+    missing=[key for key in SECTIONS if force or key not in existing]
+    if not missing:return {'status':'cached', 'saved':[], 'errors':{}}
+    own=client is None
+    client=client or LastfmHtmlClient()
+    saved=[];errors={};retry_after=0
     try:
         for section in missing:
             with store.db() as conn:
-                current = store.get_artist(conn, artist['id'])
-                if not current or store.source_key(current) != identity:
+                current=store.get_artist(conn,artist['id'])
+                if not current or store.source_key(current)!=identity:
                     raise LastfmError('Artist identity changed while collecting metadata')
             try:
-                params = {'limit': 100} if section == 'popular_tracks' else ({'limit': 40} if section == 'similar_artists' else {})
-                response = client.fetch(METHODS[section], artist['source_name'], **params)
-                parsed = parse_section(section, response, artist['source_name'])
-                source_url = artist_page(artist['source_name']) + {
-                    'biography': '', 'popular_tracks': '/+tracks', 'tags': '/+tags',
-                    'similar_artists': '/+similar'}[section]
+                pages=client.fetch(section,artist['source_name'])
+                parsed=PARSERS[section](pages,artist['source_name'])
+                source_url=section_url(section,artist['source_name'])
                 with store.db() as conn:
-                    current = store.get_artist(conn, artist['id'])
-                    if not current or store.source_key(current) != identity:
+                    current=store.get_artist(conn,artist['id'])
+                    if not current or store.source_key(current)!=identity:
                         raise LastfmError('Artist identity changed while collecting metadata')
                     conn.execute("""INSERT INTO artist_information (artist_id, identity_source, section, data, source_url, fetched_at)
                         VALUES (?,?,?,?,?,?) ON CONFLICT(artist_id,identity_source,section)
                         DO UPDATE SET data=excluded.data,source_url=excluded.source_url,fetched_at=excluded.fetched_at""",
-                        (artist['id'], identity, section, json.dumps(parsed, ensure_ascii=False), source_url, store.now()))
+                        (artist['id'], identity, section, json.dumps(parsed,ensure_ascii=False), source_url,store.now()))
                 saved.append(section)
-            except RateLimited as exc:
-                errors[section] = str(exc)[:250]
-                retry_after = 1800
-                LOG.warning('Last.fm paused for rate limit while collecting %s', artist['name'])
+            except provider.AccessDenied as exc:
+                errors[section]=str(exc)[:250]
+                retry_after=1800
+                LOG.warning('Last.fm refused HTML page collection for %s: %s',artist['name'],exc)
                 break
-            except (LastfmError, httpx.HTTPError, ValueError, TypeError, AttributeError) as exc:
-                # Do not drop any saved content if Last.fm is temporarily unavailable.
-                errors[section] = str(exc)[:250]
-                LOG.warning('Last.fm %s for %s: %s', section, artist['name'], str(exc)[:200])
-        return {'status': 'partial' if errors else 'collected', 'saved': saved, 'errors': errors, 'retry_after': retry_after}
+            except (LastfmError, provider.ProviderError, ValueError, TypeError, AttributeError) as exc:
+                errors[section]=str(exc)[:250]
+                LOG.warning('Last.fm HTML %s for %s: %s',section,artist['name'],str(exc)[:200])
+        return {'status':'partial' if errors else 'collected', 'saved':saved,
+                'errors':errors, 'retry_after':retry_after}
     finally:
-        if own: client.close()
+        if own:client.close()

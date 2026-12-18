@@ -8,7 +8,7 @@ An independent, self-hosted artist information bank with a WebUI, persistent gal
 - WebUI can override the WASP server URL and trigger a fresh read-only scan.
 - Discovers unique artists from the WASP public catalogue once per revision; does **not** rescan audio folders.
 - Queues artist gallery collection automatically; stores at most **50 images per artist** by default.
-- Stores Last.fm artist biography, top-track rankings, tags, similar artists and verified identities in a durable information bank (with a Last.fm API key).
+- Stores Last.fm artist biography, top-track rankings, tags, similar artists and verified identities in a durable information bank (through the HTML scraping workflow used by the original gallery collector; no Last.fm API key required).
 - **Overview** shows the active artist scrape, catalogue discovery state, and paginated waiting queue.
 - **Completed Artists** lists scraped artists, saved photo counts, and links to their galleries.
 - Manual **Collect images & information** requests jump to the top of the waiting queue (newest first); in-progress downloads are allowed to finish safely.
@@ -23,7 +23,7 @@ An independent, self-hosted artist information bank with a WebUI, persistent gal
 1. Create a repository named `BioScrapper` in your GitHub account and upload this folder's contents to its root.
 2. Push to `main`. The included workflow tests and publishes `ghcr.io/kndpz/bioscrapper:latest` if successful.
 3. Make the resulting package **Public** in the repository owner's GitHub Packages settings, or authenticate Portainer to GHCR.
-4. Set the Portainer stack variable `LASTFM_API_KEY` to your Last.fm API key if you want automatic biography/ranking/tag/similar-artist collection; leave it blank if you only want images. In Portainer, create a stack using `PORTAINER-STACK.yml` or `docker-compose.yml`. Set the **stack variable** `BIOSCRAPPER_DOWNLOAD_HOST` to your real host folder, for example `/media/250/BioScrapper`. Both compose files use that variable and default to `/DATA/AppData/bioscrapper/download` when unspecified.
+4. No Last.fm API key is needed: metadata is gathered from public artist pages using the supplied scraper approach. In Portainer, create a stack using `PORTAINER-STACK.yml` or `docker-compose.yml`. Set the **stack variable** `BIOSCRAPPER_DOWNLOAD_HOST` to your real host folder, for example `/media/250/BioScrapper`. Both compose files use that variable and default to `/DATA/AppData/bioscrapper/download` when unspecified.
 5. Ensure this host folder is writable by container **UID/GID 10001**, and deploy the stack.
 6. Visit `http://YOUR_DOCKER_IP:8787`. The auto-generated first-run password appears once in the container logs. Optionally set `BIOSCRAPPER_ADMIN_PASSWORD` before first boot.
 7. After signing in, open **Connections & Settings → Administrator password** to change the generated password. Enter the current password, a new password of at least 12 characters, and confirmation; the app signs out all admin sessions when saved.
@@ -101,10 +101,19 @@ Use **Scraped Artists** in the left sidebar to see only artists with locally sav
 - Leave `BIOSCRAPPER_DOWNLOAD_HOST` unchanged and **do not remove your persistent /download data**.
 - The full ZIP has files at repository root (no extra BioScrapper parent directory). Extract and upload the root contents; preserve `.github/workflows`.
 
-## v0.1.4 — Permanent artist information bank beside the gallery
+## v0.1.5 — HTML artist information scraper beside the gallery
 
 BioScrapper now stores independent Last.fm biography/identity, globally ranked top tracks, top tags, and similar artists records with source and retrieval date. They appear beneath the artist identity controls, immediately beside the existing image gallery. Missing sections are collected on demand when an artist editor is opened, when WASP uses the protected information endpoint, or during a new image collection job. Previously collected results are served from the persistent database on repeat requests; no automatic expiry, deletion, or replacement occurs.
 
-Click **Refresh information** to update the saved information as a manual-priority queue item, or **Delete saved information** to clear just the four metadata sections. Deleting does not touch photos, manual biography, password, or settings. A provider error preserves older cached records. The API key is supplied as a Portainer variable named `LASTFM_API_KEY`, **not** in GitHub. Keep `BIOSCRAPPER_DOWNLOAD_HOST` mapped to the original host directory.
+Click **Refresh information** to update the saved information as a manual-priority queue item, or **Delete saved information** to clear just the four metadata sections. Deleting does not touch photos, manual biography, password, or settings. A provider error preserves older cached records. No Last.fm API key is required. The *separate BioScrapper read API key* for WASP remains unchanged. Keep `BIOSCRAPPER_DOWNLOAD_HOST` mapped to the original host directory.
 
-For an upgrade from v0.1.3a, upload the full ZIP contents to the GitHub repository root or apply the update-only ZIP to an exact v0.1.3a clone, allow GitHub Actions to complete, then **Re-pull image and redeploy** in Portainer. Verify `/health` reports 0.1.4 and the WebUI footer reads v0.1.4. This release does not modify WASP.
+For an upgrade from v0.1.3a, upload the full ZIP contents to the GitHub repository root or apply the update-only ZIP to an exact v0.1.3a clone, allow GitHub Actions to complete, then **Re-pull image and redeploy** in Portainer. Verify `/health` reports 0.1.5 and the WebUI footer reads v0.1.5. This release does not modify WASP.
+
+### v0.1.5 upgrade: HTML scraper, no Last.fm API key
+
+- Keep the existing `/download` bind mount unchanged; prior metadata and images are not migrated or deleted.
+- Remove the obsolete `LASTFM_API_KEY` Portainer variable if it was set. It is no longer used.
+- The original `lastfm-p-dw.py` image-gathering approach is extended using the **existing BioScrapper HTML provider**: BeautifulSoup, same-host restrictions, robots checks, request pacing, no anti-bot bypass.
+- Per-artist HTML pages: `/music/Artist`, `/+tracks`, `/+tags`, and `/+similar`. Stored sections remain in SQLite and are never automatically expired or removed.
+- The Last.fm website can change its layout. The scraper rejects missing/unknown page structures rather than saving empty metadata; existing stored sections are preserved. Live upstream retrieval must be verified in your own deployment.
+- The `X-API-Key` header used by **WASP to access BioScrapper** is still required; it is unrelated to the removed Last.fm upstream API key.

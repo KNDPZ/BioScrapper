@@ -136,6 +136,39 @@ class Provider:
             return r.text
         raise ProviderError('Too many source page redirects')
 
+    def request_artist_page(self,url):
+        """Fetch ONLY allowlisted Last.fm artist HTML pages for metadata.
+
+        Reuses the image collector's robots checks, throttling, size/type caps and
+        no-cross-host-redirect policy. Never calls the Last.fm JSON API.
+        """
+        from .information import is_artist_information_url
+        for _ in range(4):
+            if not is_artist_information_url(url):
+                raise ProviderError('Only supported Last.fm artist information pages can be fetched')
+            self.check_robots(url)
+            self.throttle()
+            try:
+                response=self.client.get(url,headers={'User-Agent':SOURCE_USER_AGENT,'Accept':'text/html'},follow_redirects=False)
+            except httpx.HTTPError as e:
+                raise ProviderError('Last.fm artist page request failed') from e
+            if response.status_code in (301,302,303,307,308):
+                dest=urljoin(url,response.headers.get('location',''))
+                if not is_artist_information_url(dest):
+                    raise AccessDenied('Artist page redirected outside supported Last.fm pages')
+                url=dest
+                continue
+            if response.status_code in (403,429):
+                raise AccessDenied('Last.fm refused artist page request (HTTP %s)'%response.status_code)
+            if response.status_code in (503,502,504):
+                raise ProviderError('Last.fm temporarily unavailable (HTTP %s)'%response.status_code)
+            if response.status_code!=200:
+                raise ProviderError('Last.fm artist page HTTP %s'%response.status_code)
+            if 'html' not in response.headers.get('content-type','').lower() or len(response.content)>MAX_HTML_BYTES:
+                raise ProviderError('Unexpected or oversized Last.fm artist page')
+            return response.text
+        raise ProviderError('Too many Last.fm artist page redirects')
+
     def list_first(self,url,limit):
         if not is_gallery_url(url):raise ProviderError('Invalid gallery URL')
         result=[];seen=set();maxpages=1
