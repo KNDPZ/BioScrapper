@@ -87,7 +87,7 @@ def test_reader_cache_on_demand_queue_manual_and_delete(monkeypatch):
         assert information.collect_information(artist,client=MockScraper())['status']=='collected'
         result=c.delete(f'/api/admin/artists/{aid}/information',headers=admin)
         assert result.status_code==200 and result.json()['deleted_sections']==4
-        assert c.get('/health').json()['version']=='0.1.5'
+        assert c.get('/health').json()['version']=='0.1.5a'
         assert c.get(route,headers=reader).json()['missing']==list(information.SECTIONS)
 
 
@@ -135,3 +135,53 @@ def test_scraper_html_fetches_no_api_keys_and_honors_denials():
         except provider.AccessDenied:pass
         else:raise AssertionError('HTTP 403 must block')
     finally:blocked.close();deny.close()
+
+
+def test_modern_lastfm_tag_tiles_with_cover_art_and_descriptions():
+    """Regression: Last.fm /+tags shows tile cards, not .tag-list rows."""
+    markup='''<main><section class="cover-art-list">
+      <div class="cover-art-list-item"><a class="cover-art-image" href="/tag/vocaloid"><img src="/a.jpg" alt=""></a>
+        <h3 class="cover-art-list-name"><a href="/tag/vocaloid">vocaloid</a></h3>
+        <p>Including Hatsune Miku</p></div>
+      <div class="cover-art-list-item"><a class="cover-art-image" href="/tag/j-pop" aria-label="J-pop"></a>
+        <h3 class="cover-art-list-name">j-pop</h3></div>
+      <div class="cover-art-list-item"><a class="cover-art-image" href="/tag/japanese">japanese</a></div>
+      <div class="cover-art-list-item"><a class="cover-art-image" href="/tag/synthesized">synthesized</a></div>
+      <div class="cover-art-list-item"><a class="cover-art-image" href="/tag/i+want+her+ass">i want her ass</a></div>
+      <a href="/music/Hatsune+Miku/+similar">not a tag</a>
+      <a href="/tag/vocaloid/images">not a tag detail link</a>
+      </section></main>'''
+    items=information._tags([markup],'Hatsune Miku')
+    assert [x['name'] for x in items]==['vocaloid','j-pop','japanese','synthesized','i want her ass']
+    assert all(x['url'].startswith('https://www.last.fm/tag/') for x in items)
+    assert all(x['count']==0 for x in items)  # image tiles don't publish vote totals
+
+
+def test_tag_parser_accepts_link_only_cards_and_unicode_names():
+    markup='''<html><body><main>
+      <a href="/tag/vocaloid" aria-label="">Including Hatsune Miku and other singers</a>
+      <a href="/tag/%E6%97%A5%E6%9C%AC%E8%AA%9E" class="link-block-target"></a>
+      <a href="https://other.example/tag/malicious">invalid</a>
+      <a href="/tag/vocaloid">duplicate</a>
+    </main></body></html>'''
+    got=information._tags([markup],'Hatsune Miku')
+    assert [x['name'] for x in got]==['vocaloid','日本語']
+    assert got[0]['count']==0
+
+
+def test_tile_tags_are_persisted_and_not_recollected():
+    with db.db() as conn:
+        artist_id=db.upsert_artist(conn,'Tile Artist',2)
+        artist=db.get_artist(conn,artist_id)
+    class TileScraper(MockScraper):
+        def fetch(self,section,artist_name):
+            self.calls.append((section,artist_name))
+            if section=='tags':
+                return ['<main><div class="cover-art-list"><a href="/tag/vocaloid">vocaloid</a><a href="/tag/j-pop">j-pop</a></div></main>']
+            return [HTML[section]]
+    scraper=TileScraper()
+    first=information.collect_information(artist,client=scraper)
+    assert first['status']=='collected' and 'tags' in first['saved']
+    assert [x['name'] for x in information.information_for(artist)['sections']['tags']['data']]==['vocaloid','j-pop']
+    second=information.collect_information(artist,client=scraper)
+    assert second['status']=='cached' and len(scraper.calls)==4

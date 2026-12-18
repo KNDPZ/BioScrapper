@@ -173,24 +173,52 @@ def _popular_tracks(pages,name):
 
 
 def _tags(pages,name):
+    """Parse BOTH Last.fm tag tiles and legacy list rows.
+
+    The /+tags page now commonly renders tags as image/cover-art tiles,
+    rather than ``.tag-list-item`` rows. In those tiles the visible link can
+    be empty or contain descriptive text ("including other artists"), so the
+    canonical /tag/<name> link is the reliable identity and fallback label.
+    Only links to actual Last.fm tag pages within the main content qualify.
+    """
     base=section_url('tags',name)
     out=[];seen=set()
     for body in pages:
         soup=_markup(body)
         main=soup.select_one('main') or soup
-        tags=main.select('.tag-list-item') or main.select('.tag-list > li') or main.select('.tag-list a[href]')
-        for tag in tags:
-            a=tag if tag.name=='a' else tag.select_one('a[href]')
-            if not a:continue
-            href=a.get('href','')
-            if '/tag/' not in unquote(href):continue
-            label=_text(a,120)
-            if not label or label.casefold() in seen:continue
-            seen.add(label.casefold())
-            popularity=tag.select_one('.tag-list-count, .tag-list-item-count') if tag.name!='a' else None
-            out.append({'name':label, 'count':_num(_text(popularity,60)), 'url':_absolute(href,base)})
+        for anchor in main.select('a[href]'):
+            url=_absolute(anchor.get('href',''),base)
+            if not url:continue
+            path=urlsplit(url).path
+            match=re.fullmatch(r'/tag/([^/]{1,600})/?',path)
+            if not match:continue
+            # Last.fm links can use %20, + and percent-encoded Unicode names.
+            canonical=unquote_plus(match.group(1)).strip()
+            if not canonical or len(canonical)>120 or any(ord(c)<32 for c in canonical):continue
+            key=canonical.casefold()
+            if key in seen:continue
+
+            # Use a specific displayed title where present; otherwise avoid
+            # picking up the "Including ..." artist description of a tile.
+            parent=anchor.find_parent(['li','article'])
+            heading=parent.select_one('.cover-art-list-name, .tag-name, .tag-title, .tag-list-item-name') if parent else None
+            title=_text(heading,120) if heading else ''
+            if not title:
+                title=_text(anchor,200)
+                if (not title or len(title)>120 or re.search(r'\b(?:including|featuring)\b',title,re.I)
+                        or title.casefold().count(canonical.casefold())>1):
+                    title=canonical
+            # The destination URL is authoritative in case the anchor is an
+            # oversized tile containing other text (e.g. suggested artists).
+            if title.casefold()!=canonical.casefold() and (len(title)>len(canonical)+20 or '\n' in title):
+                title=canonical
+            if not title:title=canonical
+
+            count_el=parent.select_one('.tag-list-count, .tag-list-item-count') if parent else None
+            seen.add(key)
+            out.append({'name':title[:120],'count':_num(_text(count_el,60)),'url':url})
             if len(out)>=75:return out
-    if not out:raise LastfmError('Artist tags not found in Last.fm HTML')
+    if not out:raise LastfmError('Artist tags not found in Last.fm HTML (tag tiles or lists)')
     return out
 
 

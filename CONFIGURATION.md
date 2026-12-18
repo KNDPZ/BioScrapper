@@ -81,3 +81,8 @@ The database migration is additive, including queue type fields and the new `art
 ### Scraping behavior
 
 The metadata collector uses the existing image-provider's restricted HTML request pipeline. It reads the public Last.fm artist overview, top-track chart, tag list and similar-artist page with BeautifulSoup. There is **no `LASTFM_API_KEY` environment variable**. The read API presented in the WebUI still uses BioScrapper's own, separate credentials. A 403/429, robots denial, missing selector or invalid response will not erase previous stored artist information; check the Overview error and queue if collection cannot proceed.
+
+
+## v0.1.5a Last.fm tag tile compatibility
+
+Last.fm may render artist tags as cover-art tiles rather than `.tag-list` rows. The fixed parser recognizes `/tag/` links in either layout and can save names without visible link text. No new environment variables or mounts are needed. Existing tags and other information remain stored. To retry a previously missing section, open the artist editor and use **Refresh information**; a queued on-demand information request also fetches missing tags without overwriting successful sections. If the page returns HTTP 403/429 or an unfamiliar layout, the information job reports an error rather than persisting an empty tag list.

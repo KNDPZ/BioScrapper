@@ -1,3 +1,10 @@
+## v0.1.5a — Last.fm Artist Tags Tile Parser Hotfix
+- Fix the HTML scraper for artist `/+tags` pages that render tags as cover-art/image tiles instead of legacy `.tag-list` rows. The v0.1.5 parser only recognized legacy list selectors, leading to "No tags saved yet" despite Last.fm displaying tags.
+- Extract canonical tag names from validated Last.fm `/tag/<name>` links, with support for textless image tiles, duplicate tile links, Unicode names, and legacy list counts. Avoid saving unrelated links or placeholder tag results.
+- Add regression tests for tile layouts, URL validation, Unicode, persistence, repeat requests and the original list layout.
+- No data migration and no change to images, user credentials, prioritized collection queue, information API or the `/download` mount. Existing saved artist records remain intact.
+- After deploying, use **Refresh information** on affected artists; only missing tags are automatically fetched on subsequent artist-info requests. Live site scraping must be verified in deployment.
+
 # Changelog
 
 ## v0.1.5 — HTML scraper for the permanent Artist Information Bank

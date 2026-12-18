@@ -97,7 +97,7 @@ Use **Scraped Artists** in the left sidebar to see only artists with locally sav
 
 - Ensure the running Docker image is updated. In Portainer > Stacks > BioScrapper (Git), select **Pull and redeploy**, with **Re-pull image and redeploy** enabled. Source uploads on GitHub alone will not update an already-running Docker container.
 - Both Compose files now declare `pull_policy: always` so explicit Compose redeploys fetch the current image.
-- Browser asset versions match the visible app version; `/health` also reports v0.1.3a.
+- Browser asset versions match the visible app version; `/health` reports the currently installed version.
 - Leave `BIOSCRAPPER_DOWNLOAD_HOST` unchanged and **do not remove your persistent /download data**.
 - The full ZIP has files at repository root (no extra BioScrapper parent directory). Extract and upload the root contents; preserve `.github/workflows`.
 
@@ -117,3 +117,12 @@ For an upgrade from v0.1.3a, upload the full ZIP contents to the GitHub reposito
 - Per-artist HTML pages: `/music/Artist`, `/+tracks`, `/+tags`, and `/+similar`. Stored sections remain in SQLite and are never automatically expired or removed.
 - The Last.fm website can change its layout. The scraper rejects missing/unknown page structures rather than saving empty metadata; existing stored sections are preserved. Live upstream retrieval must be verified in your own deployment.
 - The `X-API-Key` header used by **WASP to access BioScrapper** is still required; it is unrelated to the removed Last.fm upstream API key.
+
+
+## v0.1.5a — Last.fm artist tags display hotfix
+
+The v0.1.5 HTML parser looked for `.tag-list` elements, while some Last.fm `+tags` pages (including Hatsune Miku) display tags as image tiles. BioScrapper now reads the corresponding `/tag/` links from either tile or legacy list layouts, deduplicates tags, and saves them as the normal permanent `tags` section. Existing images, biographies, popular tracks, similar artists, database, credentials, and cache are untouched. No Last.fm API key is required.
+
+**After upgrading**: In BioScrapper → Artists, open an affected artist and press **Refresh information** to prioritize a retry. Once the job finishes, re-open that artist or reload the page to view the saved tags. The button refreshes the metadata sections but does not delete the gallery. An artist with missing tags can also be queued automatically on a subsequent information request; the manual refresh is faster if the automatic queue is long.
+
+Both Compose files retain `BIOSCRAPPER_DOWNLOAD_HOST` and `pull_policy: always`; pull the new image and redeploy in Portainer using the original `/download` volume. Verify `/health` reports `0.1.5a` and the WebUI footer shows `v0.1.5a`. Only local mock-page tests were possible during packaging; if a particular Last.fm page serves a different layout, review the collection error in Overview.

@@ -33,7 +33,7 @@
 .scraped-pages{padding-top:5px}
 @media(max-width:650px){.scraped-search{width:100%}.scraped-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:17px 9px}.scraped-portrait{width:min(100%,160px)}}
 
-/* v0.1.5: artist information alongside gallery; no remote content directly embedded. */
+/* v0.1.5a: artist information alongside gallery; no remote content directly embedded. */
 .info-bank{margin-top:22px;border:1px solid var(--line);background:#171916;border-radius:13px;padding:17px;min-width:0}
 .info-bank-header h3{margin:0 0 6px;font-size:18px}
 .info-bank-header p{margin:0}.info-bank-actions{margin:15px 0 5px}.info-bank-actions button{font-size:12px;padding:9px 12px}

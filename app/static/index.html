@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>BioScrapper · Artist Information Bank</title><link href="/static/style.css?v=0.1.5" rel="stylesheet"></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>BioScrapper · Artist Information Bank</title><link href="/static/style.css?v=0.1.5a" rel="stylesheet"></head>
 <body>
 <div id="login" class="login-screen">
   <div class="login-card"><div class="brand large"><span class="logo">B</span><span>BioScrapper</span></div><p>Artist Information Bank · Private administration</p><form id="loginForm"><label for="password">Administrator password</label><input id="password" type="password" placeholder="Password from container logs" required autocomplete="current-password"><button class="primary full" type="submit">Sign in</button></form><div id="loginError" class="error"></div><p class="muted small">A secure password is generated on first boot and printed in the container logs.</p></div>
 </div>
 <div id="app" class="shell hidden">
-<aside class="sidebar"><div class="brand"><span class="logo">B</span><span>BioScrapper</span></div><p class="tagline">ARTIST INFORMATION BANK</p><nav><button class="nav active" data-tab="overview">Overview</button><button class="nav" data-tab="artists">Artists</button><button class="nav" data-tab="completed">Scraped Artists</button><button class="nav" data-tab="settings">Connections & Settings</button><button class="nav" data-tab="api">API Access</button></nav><div class="side-bottom"><small>v0.1.5 · Standalone Docker service</small><button id="logout" class="subtle">Sign out</button></div></aside>
+<aside class="sidebar"><div class="brand"><span class="logo">B</span><span>BioScrapper</span></div><p class="tagline">ARTIST INFORMATION BANK</p><nav><button class="nav active" data-tab="overview">Overview</button><button class="nav" data-tab="artists">Artists</button><button class="nav" data-tab="completed">Scraped Artists</button><button class="nav" data-tab="settings">Connections & Settings</button><button class="nav" data-tab="api">API Access</button></nav><div class="side-bottom"><small>v0.1.5a · Standalone Docker service</small><button id="logout" class="subtle">Sign out</button></div></aside>
 <main class="content">
 <header><div><h1 id="pageTitle">Overview</h1><p id="pageSubtitle">Live collection, image storage and provider status</p></div><span id="serviceBadge" class="status-badge">Checking WASP…</span></header>
 <section id="overview" class="panel">
@@ -65,5 +65,5 @@ GET /api/v1/artists/{id}/gallery
 GET /api/v1/artists/{id}/information</pre><p class="small muted">Gallery API returns time-limited links to locally saved images. The image files remain in the separate /download folder.</p></article></section>
 </main></div>
 <div id="viewer" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Artist gallery image"><div class="viewer-box"><button id="closeViewer" class="close">✕ Close</button><button id="previousPhoto" class="arrow" aria-label="Previous image">‹</button><img id="viewerImg" alt="Artist gallery photo"><button id="nextPhoto" class="arrow" aria-label="Next image">›</button><div class="viewer-caption"><span id="viewerCount"></span><a id="viewerSource" target="_blank" rel="noopener noreferrer">Original image page</a></div></div></div>
-<script src="/static/main.js?v=0.1.5" defer></script>
+<script src="/static/main.js?v=0.1.5a" defer></script>
 </body></html>
