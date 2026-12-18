@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from . import config, db as store, provider, wasp
+from . import config, db as store, provider, information, wasp
 
 log=logging.getLogger('bioscrapper.worker')
 
@@ -46,9 +46,9 @@ class Worker:
                 now=time.time()
                 # Manual requests already in the queue take priority over a
                 # periodic catalogue scan. A scan in progress cannot be aborted.
-                if time.time()>=self.cooldown_until and store.has_manual_jobs():
+                if time.time()>=self.cooldown_until and store.has_priority_jobs():
                     self.process_one()
-                if (config.AUTO_DISCOVER or self.force_sync) and now>=self.next_wasp_sync and not store.has_manual_jobs():
+                if (config.AUTO_DISCOVER or self.force_sync) and now>=self.next_wasp_sync and not store.has_priority_jobs():
                     self.force_sync=False
                     started=store.now()
                     self._set_discovery('running','Reading WASP artist catalogue',started)
@@ -60,7 +60,7 @@ class Worker:
                         self._set_discovery('idle','Last WASP catalogue scan finished')
                     self.next_wasp_sync=time.time()+config.WASP_SCAN_HOURS*3600
                 if time.time()>=self.cooldown_until and (
-                    store.setting('auto_collect','1')=='1' or store.has_manual_jobs()
+                    store.setting('auto_collect','1')=='1' or store.has_priority_jobs()
                 ):
                     self.process_one()
             except Exception:
@@ -79,7 +79,26 @@ class Worker:
                 return
             conn.execute("UPDATE jobs SET status='running',started_at=?,attempts=attempts+1 WHERE id=?",(store.now(),job['id']))
         try:
-            result=provider.collect_artist(artist)
+            if job.get('job_type','full')=='information':
+                result=information.collect_information(artist,force=bool(job.get('force_metadata')))
+                if result.get('retry_after'):
+                    self.cooldown_until=max(self.cooldown_until,time.time()+result['retry_after'])
+                if result['status']=='not_configured':
+                    raise information.LastfmError('Configure LASTFM_API_KEY in Portainer to fetch artist information')
+                if result['status']=='partial' and not result['saved']:
+                    raise information.LastfmError('Information request failed: '+str(result['errors'])[:220])
+            else:
+                info_result={}
+                if information.configured():
+                    try:info_result=information.collect_information(artist,force=bool(job.get('force_metadata')))
+                    except Exception as exc:
+                        # Images and metadata are independent; do not discard either on partial failure.
+                        log.warning('Artist metadata failed for %s: %s',artist['name'],exc)
+                        info_result={'status':'error'}
+                if info_result.get('retry_after'):
+                    self.cooldown_until=max(self.cooldown_until,time.time()+info_result['retry_after'])
+                result=provider.collect_artist(artist)
+                result['information']=info_result
             with store.db() as conn:
                 conn.execute("UPDATE jobs SET status='done',finished_at=?,error=? WHERE id=?",(store.now(),str(result),job['id']))
             log.info('Collected %s: %s',artist['name'],result)

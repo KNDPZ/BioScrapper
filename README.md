@@ -8,9 +8,10 @@ An independent, self-hosted artist information bank with a WebUI, persistent gal
 - WebUI can override the WASP server URL and trigger a fresh read-only scan.
 - Discovers unique artists from the WASP public catalogue once per revision; does **not** rescan audio folders.
 - Queues artist gallery collection automatically; stores at most **50 images per artist** by default.
+- Stores Last.fm artist biography, top-track rankings, tags, similar artists and verified identities in a durable information bank (with a Last.fm API key).
 - **Overview** shows the active artist scrape, catalogue discovery state, and paginated waiting queue.
 - **Completed Artists** lists scraped artists, saved photo counts, and links to their galleries.
-- Manual **Collect images** requests jump to the top of the waiting queue (newest first); in-progress downloads are allowed to finish safely.
+- Manual **Collect images & information** requests jump to the top of the waiting queue (newest first); in-progress downloads are allowed to finish safely.
 - Runs one collection job at a time with rate limits; respects access denials and robots policies.
 - Stores image files, metadata, and the SQLite database beneath a dedicated `/download` mount.
 - Search artists, correct an automatically matched identity, and pin an exact gallery URL.
@@ -22,7 +23,7 @@ An independent, self-hosted artist information bank with a WebUI, persistent gal
 1. Create a repository named `BioScrapper` in your GitHub account and upload this folder's contents to its root.
 2. Push to `main`. The included workflow tests and publishes `ghcr.io/kndpz/bioscrapper:latest` if successful.
 3. Make the resulting package **Public** in the repository owner's GitHub Packages settings, or authenticate Portainer to GHCR.
-4. In Portainer, create a stack using `PORTAINER-STACK.yml` or `docker-compose.yml`. Set the **stack variable** `BIOSCRAPPER_DOWNLOAD_HOST` to your real host folder, for example `/media/250/BioScrapper`. Both compose files use that variable and default to `/DATA/AppData/bioscrapper/download` when unspecified.
+4. Set the Portainer stack variable `LASTFM_API_KEY` to your Last.fm API key if you want automatic biography/ranking/tag/similar-artist collection; leave it blank if you only want images. In Portainer, create a stack using `PORTAINER-STACK.yml` or `docker-compose.yml`. Set the **stack variable** `BIOSCRAPPER_DOWNLOAD_HOST` to your real host folder, for example `/media/250/BioScrapper`. Both compose files use that variable and default to `/DATA/AppData/bioscrapper/download` when unspecified.
 5. Ensure this host folder is writable by container **UID/GID 10001**, and deploy the stack.
 6. Visit `http://YOUR_DOCKER_IP:8787`. The auto-generated first-run password appears once in the container logs. Optionally set `BIOSCRAPPER_ADMIN_PASSWORD` before first boot.
 7. After signing in, open **Connections & Settings → Administrator password** to change the generated password. Enter the current password, a new password of at least 12 characters, and confirmation; the app signs out all admin sessions when saved.
@@ -45,6 +46,7 @@ Get the API key from the WebUI's **API Access** page. Send it in an `X-API-Key` 
 curl -H 'X-API-Key: YOUR_API_KEY' 'http://YOUR_DOCKER_IP:8787/api/v1/artists?query=Leo'
 curl -H 'X-API-Key: YOUR_API_KEY' 'http://YOUR_DOCKER_IP:8787/api/v1/artists/ARTIST_ID'
 curl -H 'X-API-Key: YOUR_API_KEY' 'http://YOUR_DOCKER_IP:8787/api/v1/artists/ARTIST_ID/gallery'
+curl -H 'X-API-Key: YOUR_API_KEY' 'http://YOUR_DOCKER_IP:8787/api/v1/artists/ARTIST_ID/information'
 ```
 
 Gallery response URLs are signed and expire after seven days. They serve downloaded images from this Docker app, not from WASP. The API is ready for future WASP integration; **WASP is not modified by this project**.
@@ -65,7 +67,7 @@ Keep port 8787 private or behind an authenticated HTTPS reverse proxy. Keep your
 
 ## Limitations
 
-- The first release collects artist image galleries and supports administrator-written biographies. It does not yet automatically import complete multi-source biographies, lineups, or events.
+- The artist information bank collects supported Last.fm metadata on demand. Wikipedia biographies, historical lineup rosters, and events are **not yet automatically imported**; they remain planned for separate integrations.
 - WASP has no dedicated public artist-list endpoint in the examined stable source. Discovering artists requires one large read-only catalogue request per revision.
 - An ambiguous WASP artist name must be manually matched to the correct artist identity in BioScrapper.
 - No live external-source access or Docker build was possible in the authoring environment; review CI results and test on your own installation.
@@ -98,3 +100,11 @@ Use **Scraped Artists** in the left sidebar to see only artists with locally sav
 - Browser asset versions match the visible app version; `/health` also reports v0.1.3a.
 - Leave `BIOSCRAPPER_DOWNLOAD_HOST` unchanged and **do not remove your persistent /download data**.
 - The full ZIP has files at repository root (no extra BioScrapper parent directory). Extract and upload the root contents; preserve `.github/workflows`.
+
+## v0.1.4 — Permanent artist information bank beside the gallery
+
+BioScrapper now stores independent Last.fm biography/identity, globally ranked top tracks, top tags, and similar artists records with source and retrieval date. They appear beneath the artist identity controls, immediately beside the existing image gallery. Missing sections are collected on demand when an artist editor is opened, when WASP uses the protected information endpoint, or during a new image collection job. Previously collected results are served from the persistent database on repeat requests; no automatic expiry, deletion, or replacement occurs.
+
+Click **Refresh information** to update the saved information as a manual-priority queue item, or **Delete saved information** to clear just the four metadata sections. Deleting does not touch photos, manual biography, password, or settings. A provider error preserves older cached records. The API key is supplied as a Portainer variable named `LASTFM_API_KEY`, **not** in GitHub. Keep `BIOSCRAPPER_DOWNLOAD_HOST` mapped to the original host directory.
+
+For an upgrade from v0.1.3a, upload the full ZIP contents to the GitHub repository root or apply the update-only ZIP to an exact v0.1.3a clone, allow GitHub Actions to complete, then **Re-pull image and redeploy** in Portainer. Verify `/health` reports 0.1.4 and the WebUI footer reads v0.1.4. This release does not modify WASP.

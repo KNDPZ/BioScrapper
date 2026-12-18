@@ -20,6 +20,8 @@ services:
       - MAX_IMAGES_PER_ARTIST=50
       - MAX_STORAGE_GB=20
       - SOURCE_REQUEST_INTERVAL=2.0
+      # Set LASTFM_API_KEY in Portainer stack variables. Never commit your key to GitHub.
+      - LASTFM_API_KEY=${LASTFM_API_KEY:-}
       # Optional first-boot password. Otherwise generated; inspect container logs.
       # - BIOSCRAPPER_ADMIN_PASSWORD=replace-with-long-random-password
       # Optional public URL for gallery image links when accessed through a reverse proxy.

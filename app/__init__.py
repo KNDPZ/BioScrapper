@@ -1,2 +1,2 @@
-"""BioScrapper independent artist metadata and gallery service."""
-__version__ = '0.1.3'
+"""BioScrapper artist image and metadata bank."""
+__version__ = "0.1.4"

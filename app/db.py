@@ -35,6 +35,10 @@ CREATE TABLE IF NOT EXISTS jobs(
  queue_kind TEXT NOT NULL DEFAULT 'auto',priority_at INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status,id);
 CREATE INDEX IF NOT EXISTS idx_jobs_artist_identity_status ON jobs(artist_id,identity_source,status);
+CREATE TABLE IF NOT EXISTS artist_information(
+ artist_id TEXT NOT NULL, identity_source TEXT NOT NULL, section TEXT NOT NULL,
+ data TEXT NOT NULL, source_url TEXT NOT NULL, fetched_at INTEGER NOT NULL,
+ PRIMARY KEY (artist_id,identity_source,section));
 '''
 
 def now():return int(time.time())
@@ -69,6 +73,9 @@ def init_db():
             conn.execute("ALTER TABLE jobs ADD COLUMN queue_kind TEXT NOT NULL DEFAULT 'auto'")
         if 'priority_at' not in columns:
             conn.execute('ALTER TABLE jobs ADD COLUMN priority_at INTEGER NOT NULL DEFAULT 0')
+        for column,definition in [('job_type', "TEXT NOT NULL DEFAULT 'full'"),
+                                  ('force_metadata', 'INTEGER NOT NULL DEFAULT 0')]:
+            if column not in columns: conn.execute(f'ALTER TABLE jobs ADD COLUMN {column} {definition}')
         conn.execute('CREATE INDEX IF NOT EXISTS idx_jobs_artist_identity_status ON jobs(artist_id,identity_source,status)')
         for key,value in [('server_url',config.WASP_SERVER_URL),('catalogue_revision',''),('last_wasp_sync','0'),('last_wasp_error',''),('collection_error','')]:
             conn.execute('INSERT OR IGNORE INTO settings VALUES (?,?)',(key,value))
@@ -100,26 +107,44 @@ def upsert_artist(conn,name,count):
 
 def source_key(row):return (row['source_url'] or row['source_name']).strip().casefold()
 
-def queue_job(conn,artist_id,identity_source,*,manual=False):
-    # Deduplicate pending work. Manual jobs jump ahead without cancelling active work.
-    exists=conn.execute("SELECT id,status FROM jobs "
+def queue_job(conn,artist_id,identity_source,*,manual=False,job_type='full',force_metadata=False,on_demand=False):
+    """Deduplicate requests and keep newer manual work ahead of queued work."""
+    if job_type not in ('full', 'information'):raise ValueError('Invalid job type')
+    rows=conn.execute("SELECT id,status,job_type,force_metadata FROM jobs "
         "WHERE artist_id=? AND identity_source=? AND status IN ('queued','running') "
-        "ORDER BY CASE WHEN status='running' THEN 0 ELSE 1 END,id LIMIT 1",
-        (artist_id,identity_source)).fetchone()
-    if exists:
-        if manual and exists['status']=='queued':
-            conn.execute("UPDATE jobs SET queue_kind='manual',priority_at=? WHERE id=?",(time.time_ns(),exists['id']))
-        return exists['id']
-    conn.execute("INSERT INTO jobs(artist_id,identity_source,status,created_at,queue_kind,priority_at) "
-        "VALUES (?,?,?,?,?,?)",(artist_id,identity_source,'queued',now(),
-        'manual' if manual else 'auto',time.time_ns() if manual else 0))
+        "ORDER BY CASE WHEN status='queued' THEN 0 ELSE 1 END,id",
+        (artist_id,identity_source)).fetchall()
+    existing=None
+    for row in rows:
+        if row['status']=='running' and force_metadata:continue
+        if row['status']=='running' and job_type=='full' and row['job_type']=='information':continue
+        existing=row
+        break
+    if existing:
+        if existing['status']=='queued':
+            new_type='full' if job_type=='full' or existing['job_type']=='full' else 'information'
+            if manual:
+                conn.execute("UPDATE jobs SET queue_kind='manual',priority_at=?,job_type=?,force_metadata=? WHERE id=?",
+                    (time.time_ns(),new_type,int(force_metadata or existing['force_metadata']),existing['id']))
+            else:
+                conn.execute('UPDATE jobs SET job_type=?,force_metadata=? WHERE id=?',
+                    (new_type,int(force_metadata or existing['force_metadata']),existing['id']))
+        return existing['id']
+    kind='manual' if manual else ('on_demand' if on_demand else 'auto')
+    conn.execute("INSERT INTO jobs(artist_id,identity_source,status,created_at,queue_kind,priority_at,job_type,force_metadata) "
+        "VALUES (?,?,?,?,?,?,?,?)",(artist_id,identity_source,'queued',now(),kind,
+        time.time_ns() if kind!='auto' else 0,job_type,int(force_metadata)))
     return conn.execute('SELECT last_insert_rowid()').fetchone()[0]
 
-QUEUE_ORDER="CASE WHEN j.queue_kind='manual' THEN 0 ELSE 1 END, j.priority_at DESC, j.id ASC"
+QUEUE_ORDER="CASE WHEN j.queue_kind='manual' THEN 0 WHEN j.queue_kind='on_demand' THEN 1 ELSE 2 END, j.priority_at DESC, j.id ASC"
 
 def has_manual_jobs():
     with db() as conn:
         return bool(conn.execute("SELECT 1 FROM jobs WHERE status='queued' AND queue_kind='manual' LIMIT 1").fetchone())
+
+def has_priority_jobs():
+    with db() as conn:
+        return bool(conn.execute("SELECT 1 FROM jobs WHERE status='queued' AND queue_kind IN ('manual','on_demand') LIMIT 1").fetchone())
 
 def auth_path():return config.DATA_DIR/'state'/'credentials.json'
 

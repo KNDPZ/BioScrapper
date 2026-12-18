@@ -1,10 +1,13 @@
-# BioScrapper v0.1.3a — Deployment verification
+# BioScrapper v0.1.4 deployment verification
 
-1. GitHub repository `KNDPZ/BioScrapper` > Actions: verify the most recent **Test and publish BioScrapper image** run completed successfully.
-2. Portainer > Stacks > BioScrapper (repository stack): open the stack, select **Pull and redeploy**, then enable **Re-pull image and redeploy** and confirm.
-3. Keep existing `BIOSCRAPPER_DOWNLOAD_HOST` (for example `/media/250/BioScrapper`) and disable prune services. Do not delete `/download` or its `state` subfolder.
-4. In a browser open `http://<YOUR_SERVER_IP>:8787/health`: expected `"version":"0.1.3a"`.
-5. Open the main WebUI, use Ctrl+Shift+R; bottom-left should say `v0.1.3a`. Sidebar should include **Scraped Artists**. Overview should show **Current activity** and **Collection queue**.
-6. If `/health` still returns `0.1.1`, check the stack's image is `ghcr.io/kndpz/bioscrapper:latest`, check Portainer's pull logs and whether more than one BioScrapper container or proxy target exists.
+1. GitHub Actions test and build jobs succeed and a new `ghcr.io/kndpz/bioscrapper:latest` is published.
+2. Portainer > Stacks > BioScrapper > Environment variables: `BIOSCRAPPER_DOWNLOAD_HOST` still maps to the original data; `LASTFM_API_KEY` contains the Last.fm key (do not paste it in GitHub).
+3. Portainer: explicitly **Re-pull image and redeploy**; leave Prune services disabled and retain `/download`.
+4. Open `http://YOUR_SERVER_IP:8787/health`: expect `"version":"0.1.4"`.
+5. Hard refresh with Ctrl+Shift+R; WebUI footer must show v0.1.4.
+6. Select an artist: under identity fields, check Artist information bank (biography, popular, tags, similar); pictures remain to the right.
+7. Missing data is queued; watch Overview > Collection queue; after completion, the editor will show saved sections.
+8. Repeat lookup: saved sections return immediately without contacting Last.fm again. Manual Refresh fetches newer data; Delete removes only metadata.
+9. Confirm existing password, settings, photos and gallery still work. The WASP server is not changed by this package.
 
-The Git repository can have v0.1.3a while Portainer continues running an older image. Updating a Git repository does not itself update a Docker image in an already-running container.
+Local automated unit tests passed, but this package has not been built by your CI or deployed to your Portainer here.

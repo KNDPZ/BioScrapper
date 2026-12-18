@@ -32,3 +32,21 @@
 .scraped-empty{grid-column:1/-1;padding:28px 0}
 .scraped-pages{padding-top:5px}
 @media(max-width:650px){.scraped-search{width:100%}.scraped-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:17px 9px}.scraped-portrait{width:min(100%,160px)}}
+
+/* v0.1.4: artist information alongside gallery; no remote content directly embedded. */
+.info-bank{margin-top:22px;border:1px solid var(--line);background:#171916;border-radius:13px;padding:17px;min-width:0}
+.info-bank-header h3{margin:0 0 6px;font-size:18px}
+.info-bank-header p{margin:0}.info-bank-actions{margin:15px 0 5px}.info-bank-actions button{font-size:12px;padding:9px 12px}
+.info-bank-content{display:grid;gap:14px;margin-top:10px}
+.info-bank-section{padding:13px 0;border-top:1px solid var(--line);min-width:0}
+.info-bank-section h4{margin:0;font-size:15px;color:var(--text)}
+.info-bank-section .row{align-items:start;gap:8px}
+.info-source{color:var(--lime);font-size:12px;text-decoration:none}
+.info-provenance{display:flex;align-items:end;gap:5px;flex-direction:column;max-width:100%;overflow-wrap:anywhere}
+.info-bio{white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.65;color:var(--text)}
+.info-stats{display:flex;flex-wrap:wrap;gap:10px;font-size:11px;color:var(--muted)}
+.info-track-list{list-style:decimal;padding-left:23px;max-height:360px;overflow-y:auto;margin:14px 0 10px}
+.info-track-list li{padding:7px 0;border-bottom:1px solid #33372e;font-size:13px;display:list-item}
+.info-track-list li span{overflow-wrap:anywhere}.info-track-list li small{display:block;margin-top:3px}
+.info-chips{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}.info-chip{border:1px solid var(--line);border-radius:999px;padding:6px 10px;font-size:12px;background:#242821;overflow-wrap:anywhere}
+@media(max-width:900px){.info-bank{margin-top:16px}}

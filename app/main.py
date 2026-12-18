@@ -13,7 +13,7 @@ from fastapi import FastAPI,Request,HTTPException,Depends
 from fastapi.responses import JSONResponse,HTMLResponse,FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel,Field
-from . import config, db as store, jobs, provider, wasp
+from . import config, db as store, jobs, provider, information, wasp
 
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(name)s %(message)s')
 _sessions:dict[str,float]={}
@@ -30,7 +30,7 @@ async def lifespan(app:FastAPI):
     yield
     jobs.worker.close()
 
-app=FastAPI(title='BioScrapper',version='0.1.3a',docs_url=None,redoc_url=None,openapi_url='/openapi.json',lifespan=lifespan)
+app=FastAPI(title='BioScrapper',version='0.1.4',docs_url=None,redoc_url=None,openapi_url='/openapi.json',lifespan=lifespan)
 app.mount('/static',StaticFiles(directory=str(Path(__file__).parent/'static')),name='static')
 
 @app.middleware('http')
@@ -68,7 +68,7 @@ def home():
         'Cache-Control':'no-store'})
 
 @app.get('/health')
-def health():return {'status':'ok','app':'BioScrapper','version':'0.1.3a'}
+def health():return {'status':'ok','app':'BioScrapper','version':'0.1.4'}
 
 @app.post('/api/login')
 def login(payload:Login,request:Request):
@@ -106,7 +106,7 @@ def status(_=Depends(admin)):
       'collection_error':store.setting('collection_error'),
       'auto_collect':store.setting('auto_collect','1')=='1',
       'max_images':int(store.setting('max_images',str(config.MAX_IMAGES_PER_ARTIST))),
-      'limit_bytes':config.MAX_STORAGE_BYTES}
+      'limit_bytes':config.MAX_STORAGE_BYTES, 'lastfm_configured':information.configured()}
 
 @app.get('/api/admin/connection')
 def connection(_=Depends(admin)):
@@ -168,6 +168,50 @@ def _media_url(request,image_id):
     msg=f'{image_id}:{expiry}'.encode()
     signature=hmac.new(secret,msg,hashlib.sha256).hexdigest()
     return (config.PUBLIC_BASE_URL or str(request.base_url).rstrip('/'))+f'/media/{image_id}?expires={expiry}&sig={signature}'
+
+@app.get('/api/v1/artists/{artist_id}/information')
+def artist_information(artist_id:str,enqueue:bool=True,_=Depends(reader)):
+    """Cached info first; a missing section can be queued, never fetched in the request."""
+    with store.db() as conn:
+        a=store.get_artist(conn,artist_id)
+        if not a:raise HTTPException(404,'Artist not found')
+    response=information.information_for(a)
+    response['queued']=False
+    if enqueue and response['missing'] and information.configured():
+        with store.db() as conn:
+            a=store.get_artist(conn,artist_id)
+            if not a:raise HTTPException(404,'Artist not found')
+            jid=store.queue_job(conn,artist_id,store.source_key(a),job_type='information',on_demand=True)
+            state=conn.execute('SELECT status FROM jobs WHERE id=?',(jid,)).fetchone()
+        jobs.worker.wakeup.set()
+        response['queued']=state['status']=='queued'
+        response['running']=state['status']=='running'
+    return response
+
+@app.post('/api/admin/artists/{artist_id}/information/refresh')
+def refresh_information(artist_id:str,_=Depends(admin)):
+    with store.db() as conn:
+        a=store.get_artist(conn,artist_id)
+        if not a:raise HTTPException(404,'Artist not found')
+        if not information.configured():raise HTTPException(409,'Set LASTFM_API_KEY in Portainer first')
+        jid=store.queue_job(conn,artist_id,store.source_key(a),manual=True,
+            job_type='information',force_metadata=True)
+    jobs.worker.wakeup.set()
+    return {'queued':True,'job_id':jid,'message':'Manual priority metadata refresh queued'}
+
+@app.delete('/api/admin/artists/{artist_id}/information')
+def delete_information(artist_id:str,_=Depends(admin)):
+    with store.db() as conn:
+        a=store.get_artist(conn,artist_id)
+        if not a:raise HTTPException(404,'Artist not found')
+        identity=store.source_key(a)
+        running=conn.execute("SELECT 1 FROM jobs WHERE artist_id=? AND identity_source=? AND status='running' LIMIT 1",(artist_id,identity)).fetchone()
+        if running:raise HTTPException(409,'Wait until the running collection finishes before deleting metadata')
+        conn.execute("UPDATE jobs SET status='cancelled',finished_at=?,error='Metadata deleted by administrator' "
+            "WHERE artist_id=? AND identity_source=? AND job_type='information' AND status='queued'",
+            (store.now(),artist_id,identity))
+        result=conn.execute('DELETE FROM artist_information WHERE artist_id=? AND identity_source=?',(artist_id,identity))
+    return {'deleted_sections':result.rowcount,'images_untouched':True}
 
 @app.get('/api/v1/artists/{artist_id}/gallery')
 def gallery(artist_id:str,request:Request,_=Depends(reader)):

@@ -1,3 +1,13 @@
+## v0.1.4 — Permanent Artist Information Bank
+
+- Store Last.fm biography and identity, top 100 globally ranked songs, top tags and similar artists as separate permanent identity-scoped SQLite records.
+- Display these records in the artist editor beneath manual identity fields, next to the picture gallery, including attribution links and retrieval dates.
+- Provide authenticated read API, on-demand queueing, manual refresh and confirmation-protected metadata deletion.
+- Deduplicate repeated requests; keep manual priority, give WASP on-demand lookups priority over automatic gallery work, and preserve saved data through provider errors.
+- Add an optional Portainer variable `LASTFM_API_KEY` to both Compose files without exposing a secret in the source.
+- Keep all previously saved photos, credentials, settings and existing WASP behavior intact.
+- Verified 32 automated tests offline; live Last.fm requests, Docker build and production redeploy remain unverified.
+
 # Changelog
 
 ## v0.1.3a — Deployment and asset-cache correction

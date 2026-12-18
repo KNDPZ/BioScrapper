@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>BioScrapper · Artist Information Bank</title><link href="/static/style.css?v=0.1.3a" rel="stylesheet"></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>BioScrapper · Artist Information Bank</title><link href="/static/style.css?v=0.1.4" rel="stylesheet"></head>
 <body>
 <div id="login" class="login-screen">
   <div class="login-card"><div class="brand large"><span class="logo">B</span><span>BioScrapper</span></div><p>Artist Information Bank · Private administration</p><form id="loginForm"><label for="password">Administrator password</label><input id="password" type="password" placeholder="Password from container logs" required autocomplete="current-password"><button class="primary full" type="submit">Sign in</button></form><div id="loginError" class="error"></div><p class="muted small">A secure password is generated on first boot and printed in the container logs.</p></div>
 </div>
 <div id="app" class="shell hidden">
-<aside class="sidebar"><div class="brand"><span class="logo">B</span><span>BioScrapper</span></div><p class="tagline">ARTIST INFORMATION BANK</p><nav><button class="nav active" data-tab="overview">Overview</button><button class="nav" data-tab="artists">Artists</button><button class="nav" data-tab="completed">Scraped Artists</button><button class="nav" data-tab="settings">Connections & Settings</button><button class="nav" data-tab="api">API Access</button></nav><div class="side-bottom"><small>v0.1.3a · Standalone Docker service</small><button id="logout" class="subtle">Sign out</button></div></aside>
+<aside class="sidebar"><div class="brand"><span class="logo">B</span><span>BioScrapper</span></div><p class="tagline">ARTIST INFORMATION BANK</p><nav><button class="nav active" data-tab="overview">Overview</button><button class="nav" data-tab="artists">Artists</button><button class="nav" data-tab="completed">Scraped Artists</button><button class="nav" data-tab="settings">Connections & Settings</button><button class="nav" data-tab="api">API Access</button></nav><div class="side-bottom"><small>v0.1.4 · Standalone Docker service</small><button id="logout" class="subtle">Sign out</button></div></aside>
 <main class="content">
 <header><div><h1 id="pageTitle">Overview</h1><p id="pageSubtitle">Live collection, image storage and provider status</p></div><span id="serviceBadge" class="status-badge">Checking WASP…</span></header>
 <section id="overview" class="panel">
@@ -20,7 +20,20 @@
 </section>
 <section id="artists" class="panel hidden">
  <article class="card"><div class="row between wrap"><div><h2>Artists found on your WASP server</h2><p>Search, correct identities and collect up to 50 gallery photos per artist.</p></div><input id="artistQuery" class="search" placeholder="Search artists, e.g. Leo" autocomplete="off"></div><div id="artistList" class="artist-list"></div><div class="row between"><span id="artistPageLabel" class="muted small"></span><div class="row"><button id="prevArtist">Previous</button><button id="nextArtist">Next</button></div></div></article>
- <article id="artistEditor" class="card hidden"><div class="row between wrap"><div><h2 id="editTitle">Artist</h2><p id="editSub">WASP artist identity</p></div><button id="collectArtist" class="primary">Collect images</button></div><div class="two-cols"><div><label>Verified provider artist name</label><input id="sourceName" placeholder="Exact artist name"><label>Exact gallery URL (optional)</label><input id="sourceUrl" placeholder="https://source.example/music/…/+images"><label>Manual biography (optional)</label><textarea id="bio" rows="5" placeholder="Optional admin-curated description"></textarea><label>Biography attribution URL (optional)</label><input id="bioSource"><div class="row"><button id="saveIdentity" class="primary">Save identity & queue refresh</button><span class="muted small" id="identityMessage"></span></div></div><div><h3>Gallery preview</h3><p class="small muted">Images are stored inside the mounted /download volume, not WASP.</p><div id="galleryPreview" class="gallery-grid"></div></div></div></article>
+ <article id="artistEditor" class="card hidden"><div class="row between wrap"><div><h2 id="editTitle">Artist</h2><p id="editSub">WASP artist identity</p></div><button id="collectArtist" class="primary">Collect images &amp; information</button></div><div class="two-cols"><div><label>Verified provider artist name</label><input id="sourceName" placeholder="Exact artist name"><label>Exact gallery URL (optional)</label><input id="sourceUrl" placeholder="https://source.example/music/…/+images"><label>Manual biography (optional)</label><textarea id="bio" rows="5" placeholder="Optional admin-curated description"></textarea><label>Biography attribution URL (optional)</label><input id="bioSource"><div class="row"><button id="saveIdentity" class="primary">Save identity & queue refresh</button><span class="muted small" id="identityMessage"></span></div>
+ <section class="info-bank" aria-label="Saved artist information">
+   <div class="row between wrap info-bank-header">
+      <div><h3>Artist information bank</h3><p class="small muted">Saved metadata available to WASP · no automatic expiration</p></div>
+      <span id="infoBankStatus" class="queue-pill">Checking…</span>
+   </div>
+   <div class="row wrap info-bank-actions">
+     <button id="refreshArtistInfo" class="primary" type="button">Refresh information</button>
+     <button id="deleteArtistInfo" type="button">Delete saved information</button>
+   </div>
+   <p id="infoBankMessage" class="small muted" role="status" aria-live="polite"></p>
+   <div id="infoBankContent" class="info-bank-content">Choose an artist to see saved information.</div>
+ </section>
+</div><div><h3>Gallery preview</h3><p class="small muted">Images are stored inside the mounted /download volume, not WASP.</p><div id="galleryPreview" class="gallery-grid"></div></div></div></article>
 </section>
 <section id="completed" class="panel hidden">
  <div class="scraped-toolbar">
@@ -31,7 +44,7 @@
  <div id="completedList" class="scraped-grid" aria-label="Scraped artist gallery"></div>
  <div class="row between wrap scraped-pages"><span id="completedPageLabel" class="small muted"></span><div class="row"><button id="completedPrev">Previous</button><button id="completedNext">Next</button></div></div>
 </section>
-<section id="settings" class="panel hidden"><article class="card"><h2>WASP server detection</h2><p>By default, checks the Docker host on port 8080. Set a URL to override automatic detection.</p><label>WASP server URL</label><input id="serverUrl" placeholder="Auto: http://host.docker.internal:8080"><p class="small muted">Example: http://192.168.1.38:8080. Use the host IP, not localhost inside the container.</p><div class="row check"><input id="autoCollect" type="checkbox"><label for="autoCollect">Automatically collect images from newly discovered artists</label></div><label>Maximum photos per artist (1–50)</label><input id="maxImages" type="number" min="1" max="50" value="50"><div class="row"><button id="saveSettings" class="primary">Save and rescan</button><span id="settingsMessage" class="muted small"></span></div></article><article class="card"><h2>Storage location</h2><p>Host storage is controlled by the Portainer stack volume mapping for <code>/download</code>. Changing the mount source requires updating the stack, not WASP.</p><p class="muted small">Recommended: a dedicated disk folder with adequate free space. Avoid moving it without copying existing files and the database.</p></article>
+<section id="settings" class="panel hidden"><article class="card"><h2>WASP server detection</h2><p>By default, checks the Docker host on port 8080. Set a URL to override automatic detection.</p><label>WASP server URL</label><input id="serverUrl" placeholder="Auto: http://host.docker.internal:8080"><p class="small muted">Example: http://192.168.1.38:8080. Use the host IP, not localhost inside the container.</p><div class="row check"><input id="autoCollect" type="checkbox"><label for="autoCollect">Automatically collect images from newly discovered artists</label></div><label>Maximum photos per artist (1–50)</label><input id="maxImages" type="number" min="1" max="50" value="50"><div class="row"><button id="saveSettings" class="primary">Save and rescan</button><span id="settingsMessage" class="muted small"></span></div></article><article class="card"><h2>Storage location</h2><p>Host storage is controlled by the Portainer stack volume mapping for <code>/download</code>. Changing the mount source requires updating the stack, not WASP.</p><p class="muted small">Last.fm artist information uses the <code>LASTFM_API_KEY</code> variable in Portainer. The API key is never displayed in the browser. Stored information remains in /download/state unless an administrator deletes it.</p><p class="muted small" id="lastfmConnectionStatus">Checking Last.fm API configuration…</p><p class="muted small">Recommended: a dedicated disk folder with adequate free space. Avoid moving it without copying existing files and the database.</p></article>
  <article class="card"><h2>Administrator password</h2>
  <p>Change the password used to sign in to this WebUI. All administrator sessions will be signed out after a successful change.</p>
  <form id="changePasswordForm" class="security-form" autocomplete="on">
@@ -48,8 +61,9 @@
 X-API-Key: &lt;API_KEY&gt;
 
 GET /api/v1/artists/{id}
-GET /api/v1/artists/{id}/gallery</pre><p class="small muted">Gallery API returns time-limited links to locally saved images. The image files remain in the separate /download folder.</p></article></section>
+GET /api/v1/artists/{id}/gallery
+GET /api/v1/artists/{id}/information</pre><p class="small muted">Gallery API returns time-limited links to locally saved images. The image files remain in the separate /download folder.</p></article></section>
 </main></div>
 <div id="viewer" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Artist gallery image"><div class="viewer-box"><button id="closeViewer" class="close">✕ Close</button><button id="previousPhoto" class="arrow" aria-label="Previous image">‹</button><img id="viewerImg" alt="Artist gallery photo"><button id="nextPhoto" class="arrow" aria-label="Next image">›</button><div class="viewer-caption"><span id="viewerCount"></span><a id="viewerSource" target="_blank" rel="noopener noreferrer">Original image page</a></div></div></div>
-<script src="/static/main.js?v=0.1.3a" defer></script>
+<script src="/static/main.js?v=0.1.4" defer></script>
 </body></html>

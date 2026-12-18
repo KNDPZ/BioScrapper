@@ -34,6 +34,7 @@ Ensure all mapped folders are writable by UID/GID `10001`. Existing data should 
 | Variable | Default | Purpose |
 |---|---|---|
 | `BIOSCRAPPER_DOWNLOAD_HOST` | `/DATA/AppData/bioscrapper/download` | **Stack variable**: bind-mounted host folder for `/download` (Compose substitution, not a container environment variable) |
+| `LASTFM_API_KEY` | blank | **Portainer stack variable**: Last.fm API key used for biography, globally ranked tracks, tags and similar artists; do not store in GitHub |
 | `WASP_SERVER_URL` | blank | Override default Docker-host 8080 autodetection |
 | `AUTO_DISCOVER` | `true` | Periodic WASP artist discovery |
 | `AUTO_COLLECT` | `true` | Queue galleries for new artists |
@@ -58,7 +59,22 @@ All JSON read endpoints require `X-API-Key` or an active administrator session. 
 - `GET /api/v1/artists?query=Leo&limit=50&offset=0` — verified and automatic artist records
 - `GET /api/v1/artists/{artist_id}` — artist identity, administrator biography, job status
 - `GET /api/v1/artists/{artist_id}/gallery` — up to 50 saved images with signed links
+- `GET /api/v1/artists/{artist_id}/information` — cached biography, rankings, tags, similar artists and source dates; missing data is queued once for background collection
+- `POST /api/admin/artists/{artist_id}/information/refresh` — administrator-triggered priority refresh
+- `DELETE /api/admin/artists/{artist_id}/information` — administrator-only deletion of stored metadata; images and manual biography stay intact
 
 Additional admin endpoints: `GET /api/admin/queue?limit=40&offset=0` returns the active scrape and ordered pending queue; `GET /api/admin/completed?query=&limit=50&offset=0` returns scraped artists with current-identity images or a successful collection job. Admin WebUI endpoints handle scanning, identity pinning, credentials and collection queues. The API remains independent of WASP until a future explicit WASP update enables it.
 
 Keep the service behind a private network or authenticated HTTPS reverse proxy. Image links can expire and require refreshing the gallery JSON manifest.
+
+## Permanent Artist Information Bank (v0.1.4)
+
+In Portainer > Stacks > BioScrapper > Environment variables, add `LASTFM_API_KEY` with the API key obtained from Last.fm; leave `BIOSCRAPPER_DOWNLOAD_HOST` unchanged. Both included Compose files now pass the variable to the container without embedding secrets in the repository. Pull and redeploy the updated image after changing variables.
+
+BioScrapper uses the official Last.fm JSON endpoints `artist.getInfo`, `artist.getTopTracks`, `artist.getTopTags`, and `artist.getSimilar`. Results are saved as **four independent records per verified artist identity** in `/download/state/bioscrapper.sqlite3`. Successful sections have no automatic expiry and are not overwritten unless the administrator explicitly selects **Refresh information**. Read requests return stored data immediately and queue missing sections in the background; repeated requests deduplicate waiting jobs. A provider outage cannot erase saved sections. The image gallery is stored separately and remains unaffected by metadata deletion.
+
+The Artists editor now displays Biography & identity, Last.fm-ranked Popular tracks, Tags, and Similar artists beneath the identity controls, immediately to the left of the picture gallery. Each saved section includes a source link and retrieval date. Existing artists collected in earlier versions can be backfilled simply by opening their editor (when a key is configured), or by using Refresh information. The API key is never returned to the browser.
+
+**WASP is unchanged:** It must still be updated separately to match these Last.fm rankings against playable HIVE tracks, retain HIVE play counts, and enable the multi-image popup only for BioScrapper-scanned artists. The API is ready for that later work.
+
+The database migration is additive, including queue type fields and the new `artist_information` table. Preserve the same mounted `/download` folder, and back up `/download/state` before upgrades. Do not run multiple container replicas against the same SQLite files.

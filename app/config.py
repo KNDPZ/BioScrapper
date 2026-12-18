@@ -21,4 +21,6 @@ IMAGE_HOSTS = frozenset({
     'lastfm-img2.akamaized.net',
 })
 
+LASTFM_API_KEY = os.getenv('LASTFM_API_KEY','').strip()
+
 PUBLIC_BASE_URL = os.getenv('BIOSCRAPPER_PUBLIC_BASE_URL','').rstrip('/')
