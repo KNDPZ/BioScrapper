@@ -1,15 +1,14 @@
-# BioScrapper v0.1.6 deployment checklist
+# BioScrapper v0.1.7 deployment checklist
 
-1. Confirm GitHub Actions publishes `ghcr.io/kndpz/bioscrapper:latest` after the v0.1.6 commit.
-2. Portainer: re-pull image and redeploy; preserve the existing `BIOSCRAPPER_DOWNLOAD_HOST` variable and `/download` mount. Avoid pruning services and deleting volumes.
-3. GET `http://YOUR_SERVER_IP:8787/health` must return `{"status":"ok","app":"BioScrapper","version":"0.1.6"}`.
-4. Visit `/`: the public landing page shows Artists and API Documentation tabs and a top-right Log in button.
-5. The public Artists list contains only artists with *saved* current-identity images. An artist known to WASP but not yet scraped must not appear.
-6. Open a saved artist gallery: thumbnails and signed media URLs should load without signing in.
-7. Open API Documentation: public gallery routes require no key; `/api/v1/*` and `/api/admin/*` remain authenticated. The actual API key must never be shown in the public page.
-8. Log in using username `admin` and the EXISTING password. This applies to upgraded databases without usernames.
-9. Dashboard → Connections & Settings → Administrator account: username and password forms remain collapsed until their corresponding buttons are clicked.
-10. Change username, then verify previous sessions are signed out and the new username plus existing password work. Confirm original API key and downloaded photos remain unchanged.
-11. Test a full /api/v1/artists lookup with your stored API key, then check the original collection and queue views in the admin dashboard.
+1. Confirm GitHub Actions publishes `ghcr.io/kndpz/bioscrapper:latest` after the new v0.1.7 commit.
+2. Portainer must **re-pull image and redeploy** with the **same persistent `/download` mount**. Do not prune the data volume.
+3. `GET http://YOUR_SERVER_IP:8787/health` must return `{"status":"ok","app":"BioScrapper","version":"0.1.7"}`.
+4. Public landing page: only scraped artists appear, by photo and name. Clicking one opens a public artist profile with saved information and photo gallery.
+5. Gallery modal: verify thumbnail strip appears on a solid dark background, click thumbs/arrows, press left/right/Escape.
+6. Tag clicks filter the public scraped-artist index; artists merely discovered from WASP do not appear.
+7. Similar-artist clicks link only to unique already-scraped public profiles. Unmatched similar names remain plain text.
+8. API Documentation remains visible without signing in. Login, admin password, username and API key are unchanged.
+9. A signed media URL expires in seven days, but the saved image remains on the host volume.
+10. Test on phone and desktop. If old UI persists, inspect `/health`, verify Portainer re-pulled latest image, and hard-refresh browser cache.
 
-Automated code tests: 41 passed locally; live GitHub image build, Portainer deployment and real browser interaction were not validated here.
+Automated Python/API tests run in GitHub Actions. An offline headless Chromium UI check passed using mock API responses. Real-network Chromium navigation and live Docker/Portainer deployment were not verified in the package-generation environment.

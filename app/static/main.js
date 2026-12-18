@@ -1,6 +1,6 @@
 'use strict';
 let token=sessionStorage.getItem('bio_session')||'';
-let currentArtist=null,artistOffset=0,artistQuery='',photos=[],photoIndex=0;
+let currentArtist=null,artistOffset=0,artistQuery='',photos=[],photoIndex=0,galleryViewerArtist='';
 let queueOffset=0,queueLimit=40,completedOffset=0,completedQuery='',completedFetchSequence=0;
 const $=id=>document.getElementById(id);
 const fmtBytes=n=>Number(n||0)>1e9?(n/1e9).toFixed(2)+' GB':(Number(n||0)/1e6).toFixed(1)+' MB';
@@ -15,7 +15,7 @@ async function api(path,opt={}){
 }
 function showLogin(){showPublic();$('login').classList.remove('hidden');$('loginError').textContent='';$('username').focus();}
 function closeLogin(){$('login').classList.add('hidden');$('loginForm').reset();}
-function showPublic(){closeLogin();$('app').classList.add('hidden');$('publicSite').classList.remove('hidden');$('openDashboard').classList.toggle('hidden',!token);$('openLogin').classList.toggle('hidden',!!token);loadPublicArtists();}
+function showPublic(){closeLogin();$('app').classList.add('hidden');$('publicSite').classList.remove('hidden');$('openDashboard').classList.toggle('hidden',!token);$('openLogin').classList.toggle('hidden',!!token);routePublic();}
 function showApp(){closeLogin();$('publicSite').classList.add('hidden');$('app').classList.remove('hidden');navigate('overview');refresh();}
 $('openLogin').onclick=showLogin;
 $('closeLogin').onclick=closeLogin;
@@ -144,7 +144,7 @@ $('changePasswordForm').onsubmit=async e=>{
 async function loadArtists(){try{const resp=await api('/api/v1/artists?'+new URLSearchParams({query:artistQuery,offset:artistOffset,limit:50}));$('artistList').replaceChildren();for(const artist of resp.items){const btn=document.createElement('button');btn.className='artist-row'+(currentArtist?.id===artist.id?' selected':'');const name=document.createElement('span');name.textContent=artist.name;const info=document.createElement('small');info.textContent=artist.wasp_songs+' songs';btn.append(name,info);btn.onclick=()=>selectArtist(artist.id);$('artistList').append(btn);}$('artistPageLabel').textContent=`Showing ${artistOffset+1}–${artistOffset+resp.items.length}`;$('nextArtist').disabled=resp.items.length<50;$('prevArtist').disabled=artistOffset===0;}catch(e){$('artistList').textContent=e.message;}}
 let timer=null;$('artistQuery').addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(()=>{artistOffset=0;artistQuery=$('artistQuery').value.trim();loadArtists();},250);});$('nextArtist').onclick=()=>{artistOffset+=50;loadArtists();};$('prevArtist').onclick=()=>{artistOffset=Math.max(0,artistOffset-50);loadArtists();};
 async function selectArtist(id){try{currentArtist=await api('/api/v1/artists/'+encodeURIComponent(id));$('artistEditor').classList.remove('hidden');$('editTitle').textContent=currentArtist.name;$('editSub').textContent=currentArtist.wasp_songs+' WASP songs · '+currentArtist.identity_status+' match';$('sourceName').value=currentArtist.source_name;$('sourceUrl').value=currentArtist.identity_status==='pinned'?currentArtist.source_url:'';$('bio').value=currentArtist.bio;$('bioSource').value=currentArtist.bio_source;$('identityMessage').textContent='';await Promise.all([loadGallery(),loadArtistInfo()]);$('artistEditor').scrollIntoView({behavior:'smooth',block:'start'});}catch(e){alert(e.message);}}
-async function loadGallery(){const response=await api('/api/v1/artists/'+encodeURIComponent(currentArtist.id)+'/gallery');photos=response.items;$('galleryPreview').replaceChildren();if(!photos.length){$('galleryPreview').textContent='No saved photos for this identity yet. Collection may be queued, blocked or still running.';return;}for(let i=0;i<photos.length;i++){const img=document.createElement('img');img.src=photos[i].url;img.loading='lazy';img.alt='Artist gallery image '+(i+1);const btn=document.createElement('button');btn.className='thumb';btn.append(img);btn.onclick=()=>viewPhoto(i);$('galleryPreview').append(btn);}}
+async function loadGallery(){const response=await api('/api/v1/artists/'+encodeURIComponent(currentArtist.id)+'/gallery');photos=response.items;galleryViewerArtist=currentArtist.name;$('galleryPreview').replaceChildren();if(!photos.length){$('galleryPreview').textContent='No saved photos for this identity yet. Collection may be queued, blocked or still running.';return;}for(let i=0;i<photos.length;i++){const img=document.createElement('img');img.src=photos[i].url;img.loading='lazy';img.alt='Artist gallery image '+(i+1);const btn=document.createElement('button');btn.className='thumb';btn.append(img);btn.onclick=()=>viewPhoto(i);$('galleryPreview').append(btn);}}
 // Persisted information (not a live Last.fm scrape on every page view).
 function infoElement(tag, text, className=''){
  const e=document.createElement(tag);if(className)e.className=className;if(text!==undefined)e.textContent=String(text);return e;
@@ -212,36 +212,179 @@ $('deleteArtistInfo').onclick=async()=>{if(!currentArtist)return;const artist=cu
 };
 $('saveIdentity').onclick=async()=>{if(!currentArtist)return;try{const response=await api('/api/admin/artists/'+currentArtist.id+'/identity',{method:'PUT',body:JSON.stringify({source_name:$('sourceName').value,source_url:$('sourceUrl').value,bio:$('bio').value,bio_source:$('bioSource').value})});$('identityMessage').textContent='Saved. Manual priority collection queued.';await selectArtist(currentArtist.id);}catch(e){$('identityMessage').textContent=e.message;}};
 $('collectArtist').onclick=async()=>{if(!currentArtist)return;try{await api('/api/admin/artists/'+currentArtist.id+'/collect',{method:'POST'});$('identityMessage').textContent='Manual priority added. Images and missing artist information will be collected; newer manual requests go ahead of it.';queueOffset=0;await loadQueue();}catch(e){$('identityMessage').textContent=e.message;}};
-function viewPhoto(i){if(!photos.length)return;photoIndex=(i+photos.length)%photos.length;$('viewer').classList.remove('hidden');$('viewerImg').src=photos[photoIndex].url;$('viewerCount').textContent=`${photoIndex+1} / ${photos.length}`;$('viewerSource').href=photos[photoIndex].source_url;}
-$('closeViewer').onclick=()=>$('viewer').classList.add('hidden');$('previousPhoto').onclick=()=>viewPhoto(photoIndex-1);$('nextPhoto').onclick=()=>viewPhoto(photoIndex+1);$('viewer').addEventListener('click',e=>{if(e.target===$('viewer'))$('viewer').classList.add('hidden');});document.addEventListener('keydown',e=>{if($('viewer').classList.contains('hidden'))return;if(e.key==='Escape')$('viewer').classList.add('hidden');if(e.key==='ArrowLeft')viewPhoto(photoIndex-1);if(e.key==='ArrowRight')viewPhoto(photoIndex+1);});
+function viewPhoto(i){
+ if(!photos.length)return;
+ photoIndex=(i+photos.length)%photos.length;
+ $('viewer').classList.remove('hidden');
+ $('viewerTitle').textContent=galleryViewerArtist||'Artist gallery';
+ $('viewerImg').src=photos[photoIndex].url;
+ $('viewerImg').alt=`${galleryViewerArtist||'Artist'} photo ${photoIndex+1} of ${photos.length}`;
+ $('viewerCount').textContent=`${photoIndex+1} / ${photos.length}`;
+ const source=photos[photoIndex].source_url;
+ try{const url=new URL(source);if(url.protocol==='https:'&&['www.last.fm','last.fm'].includes(url.hostname)){$('viewerSource').href=url.href;$('viewerSource').classList.remove('hidden');}else{$('viewerSource').removeAttribute('href');$('viewerSource').classList.add('hidden');}}catch{$('viewerSource').removeAttribute('href');$('viewerSource').classList.add('hidden');}
+ const strip=$('viewerThumbs');strip.replaceChildren();
+ for(let index=0;index<photos.length;index++){
+  const button=document.createElement('button');button.type='button';button.className='viewer-thumbnail'+(index===photoIndex?' active':'');
+  button.setAttribute('aria-label',`View photo ${index+1}`);button.setAttribute('aria-pressed',String(index===photoIndex));
+  const image=document.createElement('img');image.src=photos[index].url;image.loading='lazy';image.alt='';button.append(image);
+  button.onclick=()=>viewPhoto(index);strip.append(button);
+ }
+ const active=strip.children[photoIndex];if(active){strip.scrollLeft=Math.max(0,active.offsetLeft-strip.offsetLeft-(strip.clientWidth-active.clientWidth)/2);}
+}
+function closeViewer(){$('viewer').classList.add('hidden');$('viewerImg').removeAttribute('src');}
+$('closeViewer').onclick=closeViewer;
+$('previousPhoto').onclick=()=>viewPhoto(photoIndex-1);
+$('nextPhoto').onclick=()=>viewPhoto(photoIndex+1);
+$('viewer').addEventListener('click',e=>{if(e.target===$('viewer'))closeViewer();});
+document.addEventListener('keydown',e=>{if($('viewer').classList.contains('hidden'))return;
+ if(e.key==='Escape'){closeViewer();e.preventDefault();}else if(e.key==='ArrowLeft'){viewPhoto(photoIndex-1);e.preventDefault();}else if(e.key==='ArrowRight'){viewPhoto(photoIndex+1);e.preventDefault();}
+});
 async function loadConnection(){try{const data=await api('/api/admin/connection');$('apiKey').value=data.api_key;}catch(e){$('apiKey').value=e.message;}}
 $('showKey').onclick=()=>$('apiKey').type=$('apiKey').type==='password'?'text':'password';$('copyKey').onclick=()=>navigator.clipboard.writeText($('apiKey').value).catch(()=>{ $('apiKey').select();document.execCommand('copy');});
-// Public, deliberately narrow gallery endpoints. Neither exposes credentials nor the whole WASP catalogue.
-let publicOffset=0,publicQuery='',publicRequest=0,publicSearchTimer=null;
+// Public artist profiles, saved galleries and read-only metadata. No API key in the browser.
+let publicOffset=0,publicQuery='',publicTag='',publicRequest=0,publicProfileRequest=0,publicSearchTimer=null;
+let publicProfile=null;
 async function getPublic(path){const response=await fetch(path,{headers:{Accept:'application/json'}});const data=await response.json();if(!response.ok)throw Error(data.detail||'Unable to load the public collection');return data;}
-function selectPublicTab(tab){for(const panel of $('publicSite').querySelectorAll('.public-section'))panel.classList.toggle('hidden',panel.id!==tab);for(const button of $('publicSite').querySelectorAll('.public-tab'))button.classList.toggle('selected',button.dataset.publicTab===tab);if(tab==='publicArtists')loadPublicArtists();window.scrollTo({top:0,behavior:'smooth'});}
-for(const button of document.querySelectorAll('.public-tab'))button.onclick=()=>selectPublicTab(button.dataset.publicTab);
-async function loadPublicArtists(){
+function publicRouteHash(route){
+ const next='#'+route;
+ if(location.hash===next)routePublic();else location.hash=next;
+}
+function routePublic(){
  if($('publicSite').classList.contains('hidden'))return;
+ let route='artists';let identifier='';
+ try{
+  if(location.hash.startsWith('#artist/')){route='profile';identifier=decodeURIComponent(location.hash.slice(8));}
+  else if(location.hash.startsWith('#tag/')){route='tag';identifier=decodeURIComponent(location.hash.slice(5));}
+  else if(location.hash==='#documentation'){route='docs';}
+ }catch{route='artists';}
+ const target=route==='profile'?'publicProfile':route==='docs'?'publicDocs':'publicArtists';
+ for(const panel of $('publicSite').querySelectorAll('.public-section'))panel.classList.toggle('hidden',panel.id!==target);
+ for(const button of $('publicSite').querySelectorAll('.public-tab'))button.classList.toggle('selected',button.dataset.publicTab===(route==='docs'?'publicDocs':'publicArtists'));
+ if(route==='profile')loadPublicProfile(identifier);
+ else if(route==='docs'){publicProfileRequest++;}
+ else{
+  publicProfileRequest++;
+  const previousTag=publicTag;
+  publicTag=route==='tag'?identifier.slice(0,120):'';
+  if(previousTag!==publicTag){publicOffset=0;publicQuery='';$('publicSearch').value='';}
+  loadPublicArtists();
+ }
+ window.scrollTo({top:0,behavior:'auto'});
+}
+for(const button of document.querySelectorAll('.public-tab'))button.onclick=()=>publicRouteHash(button.dataset.publicTab==='publicDocs'?'documentation':'artists');
+window.addEventListener('hashchange',routePublic);
+$('profileBack').onclick=()=>publicRouteHash('artists');
+$('clearPublicTag').onclick=()=>publicRouteHash('artists');
+async function loadPublicArtists(){
+ if($('publicSite').classList.contains('hidden')||$('publicArtists').classList.contains('hidden'))return;
  const sequence=++publicRequest;const root=$('publicArtistGrid');
+ $('publicTagFilter').classList.toggle('hidden',!publicTag);
+ $('publicTagText').textContent=publicTag?'Artists tagged “'+publicTag+'”':'';
  $('publicGalleryStatus').textContent='Loading saved artists…';
  try{
-  const r=await getPublic('/api/public/artists?'+new URLSearchParams({query:publicQuery,limit:30,offset:publicOffset}));
+  const r=await getPublic('/api/public/artists?'+new URLSearchParams({query:publicQuery,tag:publicTag,limit:30,offset:publicOffset}));
   if(sequence!==publicRequest)return;
   if(publicOffset>0&&!r.items.length&&r.total){publicOffset=Math.max(0,publicOffset-30);return loadPublicArtists();}
-  $('publicArtistCount').textContent=r.total.toLocaleString();
-  $('publicGalleryStatus').textContent=publicQuery?`${r.total.toLocaleString()} artists matching “${publicQuery}”`:`${r.total.toLocaleString()} artists collected`;
+  if(!publicTag)$('publicArtistCount').textContent=r.total.toLocaleString();
+  $('publicGalleryStatus').textContent=publicTag?`${r.total.toLocaleString()} scraped artists with tag “${publicTag}”`:publicQuery?`${r.total.toLocaleString()} artists matching “${publicQuery}”`:`${r.total.toLocaleString()} artists collected`;
   $('publicPageLabel').textContent=r.total?`${publicOffset+1}–${publicOffset+r.items.length} of ${r.total}`:'No saved galleries yet';
   $('publicPrev').disabled=publicOffset===0;$('publicNext').disabled=publicOffset+r.items.length>=r.total;
   root.replaceChildren();
-  if(!r.items.length){const blank=document.createElement('div');blank.className='public-empty';blank.textContent=publicQuery?'No saved artist galleries matched your search.':'No artist galleries have been collected yet. Artists appear here after their photos have been saved.';root.append(blank);return;}
-  for(const artist of r.items){const card=document.createElement('button');card.className='public-artist-card';card.type='button';card.setAttribute('aria-label','View '+artist.name+' gallery');
+  if(!r.items.length){const blank=document.createElement('div');blank.className='public-empty';blank.textContent=publicTag?'No scraped artists currently have this saved tag.':publicQuery?'No saved artist galleries matched your search.':'No artist galleries have been collected yet.';root.append(blank);return;}
+  for(const artist of r.items){
+   const card=document.createElement('button');card.className='public-artist-card';card.type='button';card.setAttribute('aria-label','View '+artist.name+' profile');
    const portrait=document.createElement('span');portrait.className='public-artist-image';const fallback=document.createElement('span');fallback.textContent=artist.name.slice(0,2).toUpperCase();fallback.className='public-artist-fallback';portrait.append(fallback);
    if(artist.cover_url){const img=document.createElement('img');img.alt='';img.loading='lazy';img.decoding='async';img.src=artist.cover_url;img.onerror=()=>img.remove();portrait.append(img);}
-   const label=document.createElement('strong');label.textContent=artist.name;const count=document.createElement('small');count.textContent=artist.image_count+' saved photo'+(artist.image_count===1?'':'s');card.append(portrait,label,count);card.onclick=()=>openPublicGallery(artist.id);root.append(card);}
+   const label=document.createElement('strong');label.textContent=artist.name;const count=document.createElement('small');count.textContent=artist.image_count+' saved photo'+(artist.image_count===1?'':'s');card.append(portrait,label,count);card.onclick=()=>publicRouteHash('artist/'+encodeURIComponent(artist.id));root.append(card);
+  }
  }catch(e){if(sequence===publicRequest){$('publicGalleryStatus').textContent='Unable to load galleries';root.replaceChildren();const blank=document.createElement('p');blank.className='error';blank.textContent=e.message;root.append(blank);}}
 }
-async function openPublicGallery(id){try{const result=await getPublic('/api/public/artists/'+encodeURIComponent(id));photos=result.items;photoIndex=0;viewPhoto(0);}catch(e){$('publicGalleryStatus').textContent='Could not open gallery: '+e.message;}}
+function profileEl(tag,content,cls=''){
+ const node=document.createElement(tag);if(cls)node.className=cls;if(content!==undefined)node.textContent=String(content);return node;
+}
+function safeSource(url){
+ try{const parsed=new URL(url);return parsed.protocol==='https:'&&['www.last.fm','last.fm'].includes(parsed.hostname)?parsed.href:null;}catch{return null;}
+}
+function profileSection(title,source){
+ const section=profileEl('section',undefined,'profile-info-card');const header=profileEl('div',undefined,'profile-info-title');header.append(profileEl('h2',title));
+ if(source){const u=safeSource(source.source_url);if(u){const a=profileEl('a','Last.fm source ↗','profile-source-link');a.href=u;a.target='_blank';a.rel='noopener noreferrer';header.append(a);}}
+ section.append(header);
+ if(source?.fetched_at)section.append(profileEl('p','Saved '+readableTime(source.fetched_at),'profile-timestamp'));
+ return section;
+}
+function profileEmpty(message){return profileEl('p',message,'muted profile-empty');}
+function renderPublicProfile(result){
+ publicProfile=result;
+ $('profileName').textContent=result.name;
+ $('profileCover').src=result.items[0]?.url||'';$('profileCover').alt=result.name+' artist picture';
+ $('profileImageCount').textContent=`${result.count} saved photo${result.count===1?'':'s'}`;
+ const records=result.information?.sections||{};
+ $('profileSectionCount').textContent=`${Object.keys(records).length} / 4 metadata sections saved`;
+ $('profileGalleryCount').textContent=`${result.count} images`;
+ const gallery=$('profilePhotoGrid');gallery.replaceChildren();
+ result.items.forEach((photo,index)=>{
+  const button=profileEl('button',undefined,'profile-gallery-photo');button.type='button';button.setAttribute('aria-label',`Open ${result.name} photo ${index+1}`);
+  const img=profileEl('img');img.src=photo.url;img.loading='lazy';img.alt='Artist photo '+(index+1);button.append(img);
+  button.onclick=()=>openProfileViewer(index);gallery.append(button);
+ });
+ $('profileOpenGallery').onclick=()=>openProfileViewer(0);
+ $('profileCoverButton').onclick=()=>openProfileViewer(0);
+ const root=$('profileInformation');root.replaceChildren();
+ // Biography, including optional administrator-curated text and saved Last.fm statistics.
+ const bio=records.biography;const sectionBio=profileSection('Biography',bio);
+ const manual=String(result.information?.manual_biography||'').trim();
+ const scraped=String(bio?.data?.content||bio?.data?.summary||'').trim();
+ if(manual){sectionBio.append(profileEl('p',manual,'profile-bio-text'));sectionBio.append(profileEl('p','Administrator-curated biography','profile-timestamp'));}
+ if(scraped&&scraped!==manual)sectionBio.append(profileEl('p',scraped,'profile-bio-text'));
+ if(!scraped&&!manual)sectionBio.append(profileEmpty('Biography has not been collected yet.'));
+ if(bio?.data){const stats=profileEl('div',undefined,'profile-stats');
+  if(Number(bio.data.listeners)>0)stats.append(profileEl('span',`${Number(bio.data.listeners).toLocaleString()} listeners`));
+  if(Number(bio.data.playcount)>0)stats.append(profileEl('span',`${Number(bio.data.playcount).toLocaleString()} Last.fm plays`));
+  if(bio.data.mbid)stats.append(profileEl('span','MusicBrainz ID: '+bio.data.mbid));
+  sectionBio.append(stats);
+ }
+ root.append(sectionBio);
+ const tracks=records.popular_tracks;const tracksSection=profileSection('Popular tracks',tracks);
+ if(Array.isArray(tracks?.data)&&tracks.data.length){
+  const list=profileEl('ol',undefined,'profile-track-list');
+  tracks.data.forEach((track,i)=>{
+   const li=profileEl('li');const label=profileEl('span',track.name||'Unknown track');
+   const count=Number(track.playcount||0);const meta=profileEl('small',count>0?count.toLocaleString()+' Last.fm plays':'Rank #'+(track.rank||i+1));
+   li.append(label,meta);list.append(li);
+  });tracksSection.append(list);
+ }else tracksSection.append(profileEmpty('No popular tracks saved yet.'));
+ root.append(tracksSection);
+ const tags=records.tags;const tagsSection=profileSection('Artist tags',tags);
+ if(Array.isArray(tags?.data)&&tags.data.length){const row=profileEl('div',undefined,'profile-chip-list');
+  for(const tag of tags.data){if(!tag.name)continue;
+   const button=profileEl('button',tag.name,'profile-chip profile-chip-link');button.type='button';button.title='Browse scraped artists tagged '+tag.name;
+   button.onclick=()=>publicRouteHash('tag/'+encodeURIComponent(tag.name));row.append(button);
+  }tagsSection.append(row);
+ }else tagsSection.append(profileEmpty('No artist tags saved yet.'));
+ root.append(tagsSection);
+ const similar=records.similar_artists;const similarSection=profileSection('Similar artists',similar);
+ if(result.similar_artists?.length){const row=profileEl('div',undefined,'profile-chip-list');
+  for(const item of result.similar_artists){
+   if(item.artist_id){const link=profileEl('button',item.name+' ↗','profile-chip profile-chip-link');link.type='button';link.title='View saved profile of '+item.name;link.onclick=()=>publicRouteHash('artist/'+encodeURIComponent(item.artist_id));row.append(link);}
+   else{const plain=profileEl('span',item.name,'profile-chip profile-chip-muted');plain.title='Not yet in the BioScrapper public archive';row.append(plain);}
+  }similarSection.append(row);
+ }else similarSection.append(profileEmpty('No similar artists saved yet.'));
+ similarSection.append(profileEl('p','Linked artist names open a profile only when BioScrapper has already collected that artist.','small muted'));
+ root.append(similarSection);
+}
+function openProfileViewer(i){
+ if(!publicProfile?.items?.length)return;
+ photos=publicProfile.items;galleryViewerArtist=publicProfile.name;viewPhoto(i);
+}
+async function loadPublicProfile(id){
+ const sequence=++publicProfileRequest;publicProfile=null;
+ $('profileContent').classList.add('hidden');$('profileStatus').textContent='Loading saved artist information…';
+ try{
+  const result=await getPublic('/api/public/artists/'+encodeURIComponent(id));
+  if(sequence!==publicProfileRequest||$('publicProfile').classList.contains('hidden'))return;
+  renderPublicProfile(result);$('profileContent').classList.remove('hidden');$('profileStatus').textContent='';
+ }catch(e){if(sequence===publicProfileRequest){$('profileStatus').textContent='Cannot open this scraped artist: '+e.message;}}
+}
 $('publicSearch').addEventListener('input',()=>{clearTimeout(publicSearchTimer);publicSearchTimer=setTimeout(()=>{publicQuery=$('publicSearch').value.trim();publicOffset=0;loadPublicArtists();},220);});
 $('publicPrev').onclick=()=>{publicOffset=Math.max(0,publicOffset-30);loadPublicArtists();};
 $('publicNext').onclick=()=>{publicOffset+=30;loadPublicArtists();};

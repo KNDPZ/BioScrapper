@@ -97,3 +97,8 @@ Last.fm may render artist tags as cover-art tiles rather than `.tag-list` rows. 
 - Admin username: `GET /api/admin/account`, `PUT /api/admin/username` JSON `{ "current_password": "...", "new_username": "..." }`. Requires a bearer admin session, revokes all sessions on change, supports 3–32 characters starting with a letter.
 - Admin password: unchanged `PUT /api/admin/password` endpoint, now behind a collapsed form.
 - The persistent `/download/state/credentials.json` holds the admin username and password hash. Keep `/download` mounted during upgrades.
+
+
+## v0.1.7 public profile routing
+
+The public artist archive exposes only artists with locally saved current-identity images. Clicking a card opens `/#artist/ARTIST_ID`. Clicking a saved tag filters the archive at `/#tag/URL_ENCODED_TAG` (backed by `GET /api/public/artists?tag=...`). Similar artist names link only if a scraped artist matches exactly and unambiguously. No API key or automatic collection is exposed to public browsers. The public metadata response is read-only and derived from the same persistent `/download/state/bioscrapper.sqlite3` database as the admin panel.

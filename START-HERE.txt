@@ -1,18 +1,12 @@
-BioScrapper v0.1.6 — Public Artist Archive and Administrator Accounts
+BioScrapper v0.1.7 — Public Artist Profiles & Thumbnail Galleries
 
-GITHUB WEB UPLOAD
-1. Download BioScrapper-v0.1.6-FULL-GITHUB-ROOT-READY.zip.
-2. Extract the ZIP and upload ALL extracted files/folders to the root of your BioScrapper GitHub repository. Preserve .github/workflows and replace files with the same names.
-3. Wait for the GitHub Actions publish-container workflow to succeed.
-4. Portainer > Stacks > BioScrapper > Re-pull image and redeploy. Keep the existing BIOSCRAPPER_DOWNLOAD_HOST variable and /download mount. Prune services OFF.
-5. Check http://YOUR_SERVER_IP:8787/health (must report version 0.1.6), then Ctrl+Shift+R the BioScrapper WebUI.
+1. Download BioScrapper-v0.1.7-FULL-GITHUB-ROOT-READY.zip.
+2. Extract the ZIP and upload all its contents (including .github) directly to your BioScrapper GitHub repository root, replacing previous files.
+3. Commit to main; confirm GitHub Actions publishes the updated container image.
+4. Portainer → Stacks → BioScrapper → Re-pull image and redeploy. Keep BIOSCRAPPER_DOWNLOAD_HOST and your existing /download storage unchanged.
+5. Check http://YOUR_SERVER_IP:8787/health must report version 0.1.7. Press Ctrl+Shift+R once to refresh the UI.
+6. On the public landing page click an artist: saved biography, top tracks, tags, similar artists and full photo gallery should be visible.
+7. Click a tag to view other scraped artists tagged alike; click a similar artist only when its profile is already scraped.
+8. In the photo gallery modal use arrows, thumbnails or keyboard arrows. Login and admin settings stay where they were.
 
-NEW PUBLIC EXPERIENCE
-- Root / opens the public artist archive (no login required); only artists with saved BioScrapper image galleries are listed.
-- Public tabs: Artists and API Documentation. The upper-right Log in button opens an administrator username/password form.
-- Existing admin username is admin, with the SAME password you already use. No new password is generated, and no registration is enabled.
-- After signing in: Dashboard > Connections & Settings > Administrator account to change the username or password. Both forms remain hidden until the corresponding button is clicked.
-- Changing either credential signs out existing sessions, but does not change the read API key or artist data.
-
-SAFE UPDATE
-Do NOT remove, recreate, or change the existing /download mount. All saved photos, metadata, database, password hash and API key are preserved. WASP remains unchanged.
+Update-only ZIP: For an existing v0.1.6 Git checkout, use the included PowerShell installer or manually overwrite only the changed files, preserving their folder paths.

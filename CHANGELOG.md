@@ -1,3 +1,13 @@
+## v0.1.7 — Public artist profiles, tag browsing & thumbnail-strip gallery
+
+- Public archive artist cards now open a full artist information page rather than immediately opening a single-image viewer.
+- Profiles display locally saved biographies, Last.fm listeners/play counts, up to 100 globally ranked popular tracks, artist tags, similar artists, source links and retrieval dates. Missing sections display a nonblocking empty state.
+- Photo viewer now has a solid bottom thumbnail strip, large contained image, navigation arrows, keyboard controls and an image counter. The admin viewer is updated too.
+- Clicking a tag filters the public scraped-only archive by exact saved tag. Clicking a similar artist opens that artist profile only if a unique exact already-scraped artist match exists.
+- Added shareable public hash routes, extended read-only public profile JSON and tag-filtered public listing. Existing API-key-protected WASP API and admin routes remain unchanged.
+- Zero migrations, no changes to `/download` mapping, password, collection queue or metadata crawler.
+- Existing automated tests plus public profile access and filtering regression tests.
+
 ## v0.1.6 — Public Artist Archive, API Documentation & Admin Usernames
 - Replace password-only startup with a public artist archive; only saved-image artists are listed, never the full WASP index.
 - Provide a read-only public API for thumbnail listing and saved gallery previews; prevent public exposure of admin accounts, WASP connection, and private API credentials.

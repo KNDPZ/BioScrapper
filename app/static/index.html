@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>BioScrapper · Artist Information Bank</title><link href="/static/style.css?v=0.1.6" rel="stylesheet"></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>BioScrapper · Artist Information Bank</title><link href="/static/style.css?v=0.1.7" rel="stylesheet"></head>
 <body>
 <div id="publicSite" class="public-site">
  <header class="public-header">
@@ -18,9 +18,32 @@
        <div class="hero-art" aria-hidden="true"><span class="hero-disc disc-a"></span><span class="hero-disc disc-b"></span><span class="hero-disc disc-c"></span><span class="hero-badge">CURATED<br>ARTIST<br>ARCHIVE</span></div>
      </div>
      <div class="public-catalogue-head"><div><span class="eyebrow">THE COLLECTION</span><h2>Scraped artists</h2><p>Only artists with pictures saved by BioScrapper appear here. Artists merely discovered from WASP are excluded.</p></div><div class="public-search-wrap"><label for="publicSearch">Search saved artists</label><input id="publicSearch" type="search" placeholder="Search by artist name…" autocomplete="off"></div></div>
+     <div id="publicTagFilter" class="public-tag-filter hidden"><span id="publicTagText"></span><button id="clearPublicTag" type="button">Clear filter ×</button></div>
      <div id="publicGalleryStatus" class="public-count" role="status" aria-live="polite">Loading artist galleries…</div>
      <div id="publicArtistGrid" class="public-grid"></div>
      <div class="public-pagination"><span id="publicPageLabel" class="muted small"></span><div class="row"><button id="publicPrev" type="button">Previous</button><button id="publicNext" type="button">Next</button></div></div>
+   </section>
+   <section id="publicProfile" class="public-section public-profile hidden">
+      <button id="profileBack" type="button" class="profile-back">← Back to scraped artists</button>
+      <p id="profileStatus" class="public-count" role="status" aria-live="polite"></p>
+      <div id="profileContent" class="hidden">
+       <div class="profile-banner">
+        <button id="profileCoverButton" class="profile-cover" type="button" aria-label="Open artist gallery"><img id="profileCover" alt="Artist photo"></button>
+        <div class="profile-banner-copy"><span class="eyebrow">FROM THE ARTIST INFORMATION BANK</span><h1 id="profileName"></h1>
+          <p id="profileDescription">Saved artist biography, global top tracks, tags, similar artists and locally stored photos.</p>
+          <div class="profile-badges"><span id="profileImageCount"></span><span id="profileSectionCount"></span></div>
+          <button id="profileOpenGallery" class="primary" type="button">View photo gallery ↗</button>
+        </div>
+       </div>
+       <div class="profile-columns">
+        <div id="profileInformation" class="profile-info" aria-label="Saved artist information"></div>
+        <aside class="profile-photos" aria-label="Saved artist photo gallery">
+          <div class="profile-heading"><div><span class="eyebrow">SAVED LOCALLY</span><h2>Photo gallery</h2></div><span id="profileGalleryCount" class="muted small"></span></div>
+          <div id="profilePhotoGrid" class="profile-photo-grid"></div>
+          <p class="small muted">Select a photo to view it with previous / next controls and the full thumbnail strip.</p>
+        </aside>
+       </div>
+      </div>
    </section>
    <section id="publicDocs" class="public-section hidden">
       <div class="docs-hero"><span class="eyebrow">DEVELOPER REFERENCE</span><h1>BioScrapper API</h1><p>Read artist identities, cached biographies, popular tracks, tags, similar artists and saved galleries. No scraping needs to happen in your application.</p></div>
@@ -28,7 +51,7 @@
       <div class="docs-body">
        <article class="docs-card" id="docs-intro"><span class="eyebrow">GETTING STARTED</span><h2>Authentication</h2><p>The public gallery endpoints below require no credentials. Full artist information uses a read-only API key, configured under <strong>Dashboard → API Access</strong> after administrator login. Never embed the API key in public-facing JavaScript.</p><pre><code>X-API-Key: YOUR_PRIVATE_API_KEY</code></pre><p>The key is intended for server-to-server use. Requests without a valid key receive HTTP 401 for the private API.</p></article>
        <article class="docs-card" id="docs-public"><span class="eyebrow">PUBLIC</span><h2>Browse scraped galleries</h2><p>Shows only artists with locally saved images, not every artist discovered from WASP. Supports case-insensitive <code>query</code>, <code>limit</code> and <code>offset</code>.</p><pre><code>GET /api/public/artists?query=Hatsune&amp;limit=30&amp;offset=0
-GET /api/public/artists/{artist_id}</code></pre><p>Response includes <code>items</code>, <code>total</code>, image counts and time-limited cover URLs. The detail endpoint returns a saved gallery for that artist.</p></article>
+GET /api/public/artists/{artist_id}</code></pre><p>Response includes <code>items</code>, <code>total</code>, image counts and time-limited cover URLs. The detail endpoint returns the gallery, cached biography, popular tracks, tags, similar artists and provenance. Use <code>tag=rock</code> to filter the public artist index by a saved tag; artists without saved images remain excluded.</p></article>
        <article class="docs-card" id="docs-search"><span class="eyebrow">READ-ONLY · API KEY</span><h2>Search artist identities</h2><p>Search the indexed WASP catalogue and retrieve stable BioScrapper artist IDs. This endpoint includes unscripted artists and therefore requires authentication.</p><pre><code>GET /api/v1/artists?query=System%20of%20a%20Down&amp;limit=50&amp;offset=0
 X-API-Key: YOUR_PRIVATE_API_KEY
 
@@ -42,13 +65,13 @@ X-API-Key: YOUR_PRIVATE_API_KEY</code></pre></article>
       </div></div>
    </section>
  </main>
- <footer class="public-footer"><span><span class="logo mini">B</span> BioScrapper <span class="footer-separator">/</span> Artist Information Bank</span><span>v0.1.6 · Read-only public gallery and documentation</span></footer>
+ <footer class="public-footer"><span><span class="logo mini">B</span> BioScrapper <span class="footer-separator">/</span> Artist Information Bank</span><span>v0.1.7 · Scraped artist profiles and API docs</span></footer>
 </div>
 <div id="login" class="login-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="loginTitle">
  <div class="login-card"><button id="closeLogin" class="login-close" type="button" aria-label="Close login">✕</button><div class="brand large"><span class="logo">B</span><span>BioScrapper</span></div><h2 id="loginTitle">Administrator sign in</h2><p>Enter your account credentials to access the management dashboard.</p><form id="loginForm"><label for="username">Username</label><input id="username" type="text" placeholder="admin" autocomplete="username" maxlength="32" required><label for="password">Password</label><input id="password" type="password" placeholder="Your administrator password" required autocomplete="current-password"><button class="primary full" type="submit">Sign in</button></form><div id="loginError" role="status" class="error"></div><p class="muted small">No registration is available. Administrator access is managed locally.</p></div>
 </div>
 <div id="app" class="shell hidden">
-<aside class="sidebar"><div class="brand"><span class="logo">B</span><span>BioScrapper</span></div><p class="tagline">ARTIST INFORMATION BANK</p><nav><button class="nav active" data-tab="overview">Overview</button><button class="nav" data-tab="artists">Artists</button><button class="nav" data-tab="completed">Scraped Artists</button><button class="nav" data-tab="settings">Connections & Settings</button><button class="nav" data-tab="api">API Access</button></nav><div class="side-bottom"><small>v0.1.6 · Standalone Docker service</small><button id="viewPublic" class="subtle" type="button">View public site</button><button id="logout" class="subtle">Sign out</button></div></aside>
+<aside class="sidebar"><div class="brand"><span class="logo">B</span><span>BioScrapper</span></div><p class="tagline">ARTIST INFORMATION BANK</p><nav><button class="nav active" data-tab="overview">Overview</button><button class="nav" data-tab="artists">Artists</button><button class="nav" data-tab="completed">Scraped Artists</button><button class="nav" data-tab="settings">Connections & Settings</button><button class="nav" data-tab="api">API Access</button></nav><div class="side-bottom"><small>v0.1.7 · Standalone Docker service</small><button id="viewPublic" class="subtle" type="button">View public site</button><button id="logout" class="subtle">Sign out</button></div></aside>
 <main class="content">
 <header><div><h1 id="pageTitle">Overview</h1><p id="pageSubtitle">Live collection, image storage and provider status</p></div><span id="serviceBadge" class="status-badge">Checking WASP…</span></header>
 <section id="overview" class="panel">
@@ -101,6 +124,12 @@ GET /api/v1/artists/{id}
 GET /api/v1/artists/{id}/gallery
 GET /api/v1/artists/{id}/information</pre><p class="small muted">Gallery API returns time-limited links to locally saved images. The image files remain in the separate /download folder.</p></article></section>
 </main></div>
-<div id="viewer" class="overlay hidden" role="dialog" aria-modal="true" aria-label="Artist gallery image"><div class="viewer-box"><button id="closeViewer" class="close">✕ Close</button><button id="previousPhoto" class="arrow" aria-label="Previous image">‹</button><img id="viewerImg" alt="Artist gallery photo"><button id="nextPhoto" class="arrow" aria-label="Next image">›</button><div class="viewer-caption"><span id="viewerCount"></span><a id="viewerSource" target="_blank" rel="noopener noreferrer">Original image page</a></div></div></div>
-<script src="/static/main.js?v=0.1.6" defer></script>
+<div id="viewer" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="viewerTitle">
+  <div class="viewer-box viewer-gallery">
+   <div class="viewer-top"><strong id="viewerTitle">Artist gallery</strong><button id="closeViewer" class="close" type="button">✕ Close</button></div>
+   <div class="viewer-stage"><button id="previousPhoto" class="arrow" type="button" aria-label="Previous image">‹</button><img id="viewerImg" alt="Artist gallery photo"><button id="nextPhoto" class="arrow" type="button" aria-label="Next image">›</button></div>
+   <div class="viewer-bottom"><div class="viewer-caption"><span id="viewerCount"></span><a id="viewerSource" target="_blank" rel="noopener noreferrer">Original image page ↗</a></div><div id="viewerThumbs" class="viewer-thumbnails" aria-label="Gallery thumbnails"></div></div>
+  </div>
+ </div>
+<script src="/static/main.js?v=0.1.7" defer></script>
 </body></html>

@@ -15,7 +15,7 @@ An independent, self-hosted artist information bank with a WebUI, persistent gal
 - Runs one collection job at a time with rate limits; respects access denials and robots policies.
 - Stores image files, metadata, and the SQLite database beneath a dedicated `/download` mount.
 - Search artists, correct an automatically matched identity, and pin an exact gallery URL.
-- Provides an authenticated JSON API and signed links for retrieved images.
+- Provides an authenticated JSON API, a scraped-artists-only public profile API, and signed links for retrieved images.
 - Includes a GitHub Actions workflow that builds a multi-platform image on a push to `main`.
 
 ## Quick start
@@ -26,7 +26,7 @@ An independent, self-hosted artist information bank with a WebUI, persistent gal
 4. No Last.fm API key is needed: metadata is gathered from public artist pages using the supplied scraper approach. In Portainer, create a stack using `PORTAINER-STACK.yml` or `docker-compose.yml`. Set the **stack variable** `BIOSCRAPPER_DOWNLOAD_HOST` to your real host folder, for example `/media/250/BioScrapper`. Both compose files use that variable and default to `/DATA/AppData/bioscrapper/download` when unspecified.
 5. Ensure this host folder is writable by container **UID/GID 10001**, and deploy the stack.
 6. Visit `http://YOUR_DOCKER_IP:8787`. The auto-generated first-run password appears once in the container logs. Optionally set `BIOSCRAPPER_ADMIN_PASSWORD` before first boot.
-7. After signing in, open **Connections & Settings → Administrator password** to change the generated password. Enter the current password, a new password of at least 12 characters, and confirmation; the app signs out all admin sessions when saved.
+7. After signing in, open **Connections & Settings → Administrator account → Change password** to change the generated password. Enter the current password, a new password of at least 12 characters, and confirmation; the app signs out all admin sessions when saved.
 8. The server is auto-discovered using `host.docker.internal:8080`, Docker gateway port 8080, or host-network localhost. To change it, use **Connections & Settings** in the WebUI.
 
 For troubleshooting mount permissions, from a Linux/ZimaOS terminal:
@@ -135,3 +135,23 @@ The root page `/` is now the public read-only BioScrapper landing page. It shows
 Public routes: `GET /api/public/artists?query=&limit=30&offset=0`, `GET /api/public/artists/{id}`. These return only stored-image records and signed image URLs. Existing `/api/v1/artists`, `/api/v1/artists/{id}`, `/api/v1/artists/{id}/gallery`, and `/api/v1/artists/{id}/information` still require `X-API-Key` (or administrator bearer token). NEVER insert your actual API key into public pages.
 
 Deploy by replacing GitHub repository root with the full ZIP contents, then re-pull and redeploy the Docker image in Portainer without changing the `BIOSCRAPPER_DOWNLOAD_HOST` mapping. Verify `/health` reports `0.1.6`; the public page shows the Artist Archive, Documentation, and top-right Log in.
+
+
+## v0.1.7 — Public artist profiles and thumbnail gallery
+
+The public homepage shows artists already scraped (current-identity images only). Selecting an artist now opens a **full public artist profile** with saved name, manually curated and scraped biography, Last.fm listeners/play counts where available, up to 100 cached top tracks, tags, similar artists and all saved photo thumbnails. No external scraping happens when a visitor views a profile. Missing information is shown as unavailable rather than fetched from the visitor's browser.
+
+Selecting a photo (or **View photo gallery**) opens the dark fullscreen gallery with side arrows, keyboard navigation and a **solid bottom thumbnail strip**. The image area behind the photo remains subdued. The same viewer works in the admin panel.
+
+Tags are clickable and filter the public archive to **only already-scraped artists** with an exact, case-insensitive match in their saved tag data. Similar artists link to public profiles only if a unique exact name matches an artist whose images are saved for the current identity. Uncollected/ambiguous similar artists remain unlinked. URL routes `#artist/ARTIST_ID` and `#tag/TAG_NAME` are shareable.
+
+Public routes:
+
+```http
+GET /api/public/artists?query=&tag=Vocaloid&limit=30&offset=0
+GET /api/public/artists/{artist_id}
+```
+
+The public artist detail now includes `information.sections`, `information.missing`, `information.manual_biography`, `similar_artists` (each with nullable `artist_id`), and the existing image gallery fields. Private `/api/v1` calls remain API-key protected. Metadata and images remain in the same `/download` volume.
+
+Upgrade: upload the complete v0.1.7 ZIP's **contents to the GitHub repository root**, verify GitHub Actions succeeds, then choose **Re-pull image and redeploy** in Portainer, preserving `BIOSCRAPPER_DOWNLOAD_HOST` and the existing `/download` mount. Verify `/health` shows `0.1.7`.
