@@ -86,3 +86,14 @@ The metadata collector uses the existing image-provider's restricted HTML reques
 ## v0.1.5a Last.fm tag tile compatibility
 
 Last.fm may render artist tags as cover-art tiles rather than `.tag-list` rows. The fixed parser recognizes `/tag/` links in either layout and can save names without visible link text. No new environment variables or mounts are needed. Existing tags and other information remain stored. To retry a previously missing section, open the artist editor and use **Refresh information**; a queued on-demand information request also fetches missing tags without overwriting successful sections. If the page returns HTTP 403/429 or an unfamiliar layout, the information job reports an error rather than persisting an empty tag list.
+
+
+## v0.1.6 public gallery and account
+
+- Public landing page: `/`, API docs tab accessible without login.
+- Public saved-gallery index: `/api/public/artists?query=&limit=30&offset=0` (max 60 per page). Only artists with locally saved images are listed; the full WASP index remains protected.
+- Public gallery details: `/api/public/artists/{id}`. Returns up to 50 time-limited image URLs.
+- Admin sign-in: `/api/login` JSON `{ "username": "admin", "password": "..." }`. Older credentials default to username `admin` without changing password or read API key.
+- Admin username: `GET /api/admin/account`, `PUT /api/admin/username` JSON `{ "current_password": "...", "new_username": "..." }`. Requires a bearer admin session, revokes all sessions on change, supports 3–32 characters starting with a letter.
+- Admin password: unchanged `PUT /api/admin/password` endpoint, now behind a collapsed form.
+- The persistent `/download/state/credentials.json` holds the admin username and password hash. Keep `/download` mounted during upgrades.

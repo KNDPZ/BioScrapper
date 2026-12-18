@@ -1,24 +1,15 @@
-# BioScrapper v0.1.5a deployment verification
+# BioScrapper v0.1.6 deployment checklist
 
-1. GitHub Actions test and build jobs succeed and a new `ghcr.io/kndpz/bioscrapper:latest` is published.
-2. Portainer > Stacks > BioScrapper > Environment variables: `BIOSCRAPPER_DOWNLOAD_HOST` still maps to your original data. Remove obsolete `LASTFM_API_KEY`, since HTML collection needs no upstream key.
-3. Portainer: explicitly **Re-pull image and redeploy**; leave Prune services disabled and retain `/download`.
-4. Open `http://YOUR_SERVER_IP:8787/health`: expect `"version":"0.1.5a"`.
-5. Hard refresh with Ctrl+Shift+R; WebUI footer must show v0.1.5a.
-6. Select an artist: under identity fields, check Artist information bank (biography, popular, tags, similar); pictures remain to the right.
-7. Missing data is queued; watch Overview > Collection queue; after completion, the editor should show saved sections. Test a verified artist such as System of a Down and inspect the source links.
-8. Repeat lookup: saved sections return immediately without contacting Last.fm again. Manual Refresh fetches newer data; Delete removes only metadata.
-9. Confirm existing password, settings, photos and gallery still work. The WASP server is not changed by this package.
+1. Confirm GitHub Actions publishes `ghcr.io/kndpz/bioscrapper:latest` after the v0.1.6 commit.
+2. Portainer: re-pull image and redeploy; preserve the existing `BIOSCRAPPER_DOWNLOAD_HOST` variable and `/download` mount. Avoid pruning services and deleting volumes.
+3. GET `http://YOUR_SERVER_IP:8787/health` must return `{"status":"ok","app":"BioScrapper","version":"0.1.6"}`.
+4. Visit `/`: the public landing page shows Artists and API Documentation tabs and a top-right Log in button.
+5. The public Artists list contains only artists with *saved* current-identity images. An artist known to WASP but not yet scraped must not appear.
+6. Open a saved artist gallery: thumbnails and signed media URLs should load without signing in.
+7. Open API Documentation: public gallery routes require no key; `/api/v1/*` and `/api/admin/*` remain authenticated. The actual API key must never be shown in the public page.
+8. Log in using username `admin` and the EXISTING password. This applies to upgraded databases without usernames.
+9. Dashboard → Connections & Settings → Administrator account: username and password forms remain collapsed until their corresponding buttons are clicked.
+10. Change username, then verify previous sessions are signed out and the new username plus existing password work. Confirm original API key and downloaded photos remain unchanged.
+11. Test a full /api/v1/artists lookup with your stored API key, then check the original collection and queue views in the admin dashboard.
 
-Local automated unit tests passed, but this package has not been built by your CI or deployed to your Portainer here.
-
-10. If any HTML section is missing, check the Overview collection error; upstream Last.fm page layouts/robots may have changed. A failed section must **not** replace an earlier saved section. A live page scrape was not testable in the authoring environment.
-
-
-### v0.1.5a tags verification
-
-1. Open Artists → Hatsune Miku (or any artist whose `+tags` page displays image tiles).
-2. Select **Refresh information** and wait until the information queue job completes.
-3. Re-open the artist or refresh the browser. **Artist tags** should now show tags saved from Last.fm (`vocaloid`, `j-pop`, etc., if still published at collection time).
-4. Re-open the same artist again: the saved information should be read from `/download/state`, not scraped again.
-5. Confirm the saved pictures, Popular tracks and Similar artists still appear. A page refusing access must preserve previously saved sections.
+Automated code tests: 41 passed locally; live GitHub image build, Portainer deployment and real browser interaction were not validated here.

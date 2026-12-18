@@ -1,3 +1,12 @@
+## v0.1.6 — Public Artist Archive, API Documentation & Admin Usernames
+- Replace password-only startup with a public artist archive; only saved-image artists are listed, never the full WASP index.
+- Provide a read-only public API for thumbnail listing and saved gallery previews; prevent public exposure of admin accounts, WASP connection, and private API credentials.
+- Add browsable API documentation with public and protected endpoints, example calls, pagination, gallery links, and cached artist information.
+- Add administrator username (defaults to `admin` on old and new installs), editable under Settings after current-password verification.
+- Show login as an on-demand top-right modal with username and password; no user registration.
+- Collapse username and password change forms until their buttons are clicked. Changing either credential revokes all existing admin sessions.
+- Preserve stored password, API key, artist database, images and information cache in the original persistent /download mount.
+
 ## v0.1.5a — Last.fm Artist Tags Tile Parser Hotfix
 - Fix the HTML scraper for artist `/+tags` pages that render tags as cover-art/image tiles instead of legacy `.tag-list` rows. The v0.1.5 parser only recognized legacy list selectors, leading to "No tags saved yet" despite Last.fm displaying tags.
 - Extract canonical tag names from validated Last.fm `/tag/<name>` links, with support for textless image tiles, duplicate tile links, Unicode names, and legacy list counts. Avoid saving unrelated links or placeholder tag results.

@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import json
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -156,7 +157,7 @@ def init_auth():
     configured_pwd=os.environ.get('BIOSCRAPPER_ADMIN_PASSWORD')
     pwd=configured_pwd or secrets.token_urlsafe(18)
     salt=secrets.token_hex(16)
-    data={'salt':salt,'password_hash':_hash_password(pwd,salt),'api_key':secrets.token_urlsafe(32),'signing_secret':secrets.token_hex(32)}
+    data={'username':'admin','salt':salt,'password_hash':_hash_password(pwd,salt),'api_key':secrets.token_urlsafe(32),'signing_secret':secrets.token_hex(32)}
     fd=os.open(str(p),os.O_CREAT|os.O_EXCL|os.O_WRONLY,0o600)
     with os.fdopen(fd,'w') as f:json.dump(data,f)
     if configured_pwd:
@@ -167,6 +168,30 @@ def init_auth():
 
 def credentials():return json.loads(auth_path().read_text())
 
+def admin_username():
+    # Legacy credentials from v0.1.5a contain no username field.
+    return credentials().get('username','admin')
+
+def verify_login(username,pwd):
+    # Compare against username and password without providing account-enumeration details.
+    c=credentials()
+    return (hmac.compare_digest(str(username).strip().casefold(),str(c.get('username','admin')).casefold())
+            & hmac.compare_digest(_hash_password(pwd,c['salt']),c['password_hash']))
+
+def _save_credentials(data):
+    temp=auth_path().with_suffix('.tmp')
+    temp.write_text(json.dumps(data));os.chmod(temp,0o600);temp.replace(auth_path())
+
+def set_username(username):
+    username=str(username).strip()
+    if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_.-]{2,31}',username):
+        raise ValueError('Username must be 3–32 characters; start with a letter and use letters, numbers, _, . or -.')
+    c=credentials()
+    if username.casefold()==c.get('username','admin').casefold():return False
+    c['username']=username
+    _save_credentials(c)
+    return True
+
 def verify_password(pwd):
     c=credentials()
     return hmac.compare_digest(_hash_password(pwd,c['salt']),c['password_hash'])
@@ -174,7 +199,7 @@ def verify_password(pwd):
 def set_password(pwd):
     if len(pwd)<12:raise ValueError('Use at least 12 characters.')
     c=credentials();c['salt']=secrets.token_hex(16);c['password_hash']=_hash_password(pwd,c['salt'])
-    temp=auth_path().with_suffix('.tmp');temp.write_text(json.dumps(c));os.chmod(temp,0o600);temp.replace(auth_path())
+    _save_credentials(c)
 
 def valid_api_key(value):return hmac.compare_digest(str(value),credentials()['api_key'])
 

@@ -30,7 +30,7 @@ async def lifespan(app:FastAPI):
     yield
     jobs.worker.close()
 
-app=FastAPI(title='BioScrapper',version='0.1.5a',docs_url=None,redoc_url=None,openapi_url='/openapi.json',lifespan=lifespan)
+app=FastAPI(title='BioScrapper',version='0.1.6',docs_url=None,redoc_url=None,openapi_url='/openapi.json',lifespan=lifespan)
 app.mount('/static',StaticFiles(directory=str(Path(__file__).parent/'static')),name='static')
 
 @app.middleware('http')
@@ -56,7 +56,8 @@ def reader(request:Request):
     if api_key and store.valid_api_key(api_key):return True
     return admin(request)
 
-class Login(BaseModel):password:str
+class Login(BaseModel):username:str='admin';password:str
+class UsernameUpdate(BaseModel):current_password:str;new_username:str
 class ConfigUpdate(BaseModel):server_url:str='';auto_collect:bool=True;max_images:int=Field(50,ge=1,le=50)
 class IdentityUpdate(BaseModel):source_name:str=Field('',max_length=200);source_url:str=Field('',max_length=800);bio:str=Field('',max_length=10000);bio_source:str=Field('',max_length=800)
 class PasswordUpdate(BaseModel):old_password:str;new_password:str
@@ -68,7 +69,7 @@ def home():
         'Cache-Control':'no-store'})
 
 @app.get('/health')
-def health():return {'status':'ok','app':'BioScrapper','version':'0.1.5a'}
+def health():return {'status':'ok','app':'BioScrapper','version':'0.1.6'}
 
 @app.post('/api/login')
 def login(payload:Login,request:Request):
@@ -76,7 +77,7 @@ def login(payload:Login,request:Request):
     t=time.time()
     attempts=[a for a in _login_attempts.get(ip,[]) if t-a<300]
     if len(attempts)>=8:raise HTTPException(429,'Too many attempts. Try again later.')
-    if not store.verify_password(payload.password):
+    if not store.verify_login(payload.username,payload.password):
         attempts.append(t);_login_attempts[ip]=attempts
         raise HTTPException(401,'Incorrect password')
     _login_attempts.pop(ip,None)
@@ -127,6 +128,22 @@ def set_config(payload:ConfigUpdate,_=Depends(admin)):
 def sync(_=Depends(admin)):
     jobs.worker.trigger_sync()
     return {'queued':True,'message':'Read-only WASP discovery requested. Watch Status.'}
+
+@app.get('/api/admin/account')
+def account(_=Depends(admin)):
+    return {'username':store.admin_username()}
+
+@app.put('/api/admin/username')
+def change_username(payload:UsernameUpdate,_=Depends(admin)):
+    if not store.verify_password(payload.current_password):
+        raise HTTPException(403,'Current password incorrect')
+    try:
+        changed=store.set_username(payload.new_username)
+    except ValueError as e:
+        raise HTTPException(422,str(e)) from e
+    if not changed:raise HTTPException(422,'Choose a different username')
+    _sessions.clear()
+    return {'ok':True,'username':store.admin_username(),'message':'Username changed; sign in again'}
 
 @app.put('/api/admin/password')
 def change_password(payload:PasswordUpdate,_=Depends(admin)):
@@ -285,6 +302,38 @@ def queue_status(limit:int=40,offset:int=0,_=Depends(admin)):
     return {'active':dict(active) if active else None,'discovery':jobs.worker.discovery_status(),
             'queued':[dict(x) for x in queued],'total':total,'manual_count':manual,
             'limit':limit,'offset':offset,'cooldown_until':int(jobs.worker.cooldown_until)}
+
+@app.get('/api/public/artists')
+def public_artists(request:Request,query:str='',limit:int=30,offset:int=0):
+    """Public gallery index. Never discloses the WASP catalogue or privileged records."""
+    limit=max(1,min(limit,60));offset=max(0,min(offset,1000000))
+    term='%'+query[:120].replace('!','!!').replace('%','!%').replace('_','!_')+'%'
+    key="artist_source_key(CASE WHEN TRIM(a.source_url)<>'' THEN a.source_url ELSE a.source_name END)"
+    match=f"EXISTS (SELECT 1 FROM images i WHERE i.artist_id=a.id AND i.identity_source={key})"
+    predicate=f"a.name LIKE ? ESCAPE '!' COLLATE NOCASE AND {match}"
+    with store.db() as conn:
+        total=conn.execute('SELECT COUNT(*) FROM artists a WHERE '+predicate,(term,)).fetchone()[0]
+        rows=conn.execute(f"""SELECT a.id,a.name,
+          (SELECT COUNT(*) FROM images i WHERE i.artist_id=a.id AND i.identity_source={key}) AS image_count,
+          (SELECT i.id FROM images i WHERE i.artist_id=a.id AND i.identity_source={key}
+           ORDER BY i.created_at,i.id LIMIT 1) AS cover_image_id
+          FROM artists a WHERE {predicate} ORDER BY a.name COLLATE NOCASE LIMIT ? OFFSET ?""",
+          (term,limit,offset)).fetchall()
+    return {'items':[{'id':r['id'],'name':r['name'],'image_count':r['image_count'],
+                      'cover_url':_media_url(request,r['cover_image_id'])} for r in rows],
+            'total':total,'limit':limit,'offset':offset}
+
+@app.get('/api/public/artists/{artist_id}')
+def public_artist_gallery(artist_id:str,request:Request):
+    """Show already-saved gallery images; never trigger scraping or divulge private metadata."""
+    with store.db() as conn:
+        artist=store.get_artist(conn,artist_id)
+        if not artist:raise HTTPException(404,'Scraped artist not found')
+        images=conn.execute('SELECT id,source_page FROM images WHERE artist_id=? AND identity_source=? ORDER BY created_at,id LIMIT 50',
+                           (artist_id,store.source_key(artist))).fetchall()
+    if not images:raise HTTPException(404,'Scraped artist not found')
+    return {'id':artist_id,'name':artist['name'],'count':len(images),
+            'items':[{'url':_media_url(request,r['id']),'source_url':r['source_page']} for r in images]}
 
 @app.get('/api/admin/completed')
 def completed_artists(request:Request,query:str='',limit:int=50,offset:int=0,_=Depends(admin)):

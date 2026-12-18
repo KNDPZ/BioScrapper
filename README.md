@@ -126,3 +126,12 @@ The v0.1.5 HTML parser looked for `.tag-list` elements, while some Last.fm `+tag
 **After upgrading**: In BioScrapper → Artists, open an affected artist and press **Refresh information** to prioritize a retry. Once the job finishes, re-open that artist or reload the page to view the saved tags. The button refreshes the metadata sections but does not delete the gallery. An artist with missing tags can also be queued automatically on a subsequent information request; the manual refresh is faster if the automatic queue is long.
 
 Both Compose files retain `BIOSCRAPPER_DOWNLOAD_HOST` and `pull_policy: always`; pull the new image and redeploy in Portainer using the original `/download` volume. Verify `/health` reports `0.1.5a` and the WebUI footer shows `v0.1.5a`. Only local mock-page tests were possible during packaging; if a particular Last.fm page serves a different layout, review the collection error in Overview.
+
+
+## v0.1.6 — Public artist archive
+
+The root page `/` is now the public read-only BioScrapper landing page. It shows **only** artists with images already saved for their current verified identity—not the entire WASP catalogue. Browse and search the image gallery and open **API Documentation** for examples. **Log in** at top right to access the admin dashboard with username and password. There is no registration. Existing accounts from previous releases gain the username `admin` without changing their stored password or API key. In Dashboard → Connections & Settings, the *Change username* and *Change password* forms stay collapsed until requested; both require the current password and log out all sessions after successful changes.
+
+Public routes: `GET /api/public/artists?query=&limit=30&offset=0`, `GET /api/public/artists/{id}`. These return only stored-image records and signed image URLs. Existing `/api/v1/artists`, `/api/v1/artists/{id}`, `/api/v1/artists/{id}/gallery`, and `/api/v1/artists/{id}/information` still require `X-API-Key` (or administrator bearer token). NEVER insert your actual API key into public pages.
+
+Deploy by replacing GitHub repository root with the full ZIP contents, then re-pull and redeploy the Docker image in Portainer without changing the `BIOSCRAPPER_DOWNLOAD_HOST` mapping. Verify `/health` reports `0.1.6`; the public page shows the Artist Archive, Documentation, and top-right Log in.
