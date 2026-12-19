@@ -1,3 +1,15 @@
+## v0.1.8 — Verified artist identities, catalogue matching & provider fallback (2026-12-19)
+
+- Add a permanent identity registry to separate musicians sharing a WASP display name without modifying WASP or music files.
+- Add fixed-host MusicBrainz, Deezer, Wikipedia and Wikidata provider fallback collectors with verified identities and source attribution; keep Last.fm HTML first where identity-safe.
+- Preserve existing cached Last.fm metadata on provider failures; store artist-specific factual metadata and recording catalogue snapshots.
+- Record Deezer track ID, ISRC, MusicBrainz artist ID and album/title supporting evidence; automatic assignment only when exact IDs uniquely identify a performer.
+- Add admin manual approval and removal of ambiguous track mappings, plus administrator recording lookup and identity selection.
+- Save a lightweight WASP public track snapshot during its existing catalogue scan using an on-disk SQLite staging file; incomplete scans never overwrite the prior snapshot.
+- Keep manual-priority queue, artist photos, public profiles, credentials, settings, DB volume, and existing API routes unchanged.
+- Extend protected API for a later optional WASP integration; WASP itself is not updated.
+- All provider calls remain subject to source availability and content restrictions. Tests use offline fixtures; a live Docker trial is still needed.
+
 ## v0.1.7 — Public artist profiles, tag browsing & thumbnail-strip gallery
 
 - Public archive artist cards now open a full artist information page rather than immediately opening a single-image viewer.

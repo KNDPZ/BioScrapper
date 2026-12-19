@@ -1,3 +1,29 @@
+## BioScrapper v0.1.8 — Identity-Aware Metadata & Catalogue Bank
+
+BioScrapper now preserves distinct real artists beneath one legacy WASP name, without modifying MP3s, playlists, listening counts, or the running WASP server. Examples are **British Kyla vs Filipino Kyla**, and **Leo Moracchioli vs Korean Leo**.
+
+In the administrator **Artists** editor, expand **Artist identity registry**:
+
+1. Search the artist's real-world identities via MusicBrainz and Deezer, or enter an exact MBID/Deezer artist ID obtained from a track's ISRC/Deezer track ID. The *name alone is not enough*.
+2. Save each verified identity with a disambiguation description. Multiple identities may share exactly the same public display name.
+3. Select **Collect catalogue**. The manual-priority queue retrieves up to `MAX_CATALOGUE_RECORDINGS` MusicBrainz recordings (default 1,000, maximum 2,000), and up to 100 ranked Deezer tracks for a verified Deezer artist ID. These are *metadata records*, not audio downloads; incomplete provider catalogues are not claimed to be complete discographies.
+4. BioScrapper stores recording IDs, ISRCs, album titles and contributor credits in its existing `/download/state/bioscrapper.sqlite3` database. It also attempts verified Last.fm metadata, followed by MusicBrainz tags/facts, identity-linked Wikipedia biography, Wikidata factual details and Deezer popular/similar artist lists. Saved good records survive failures, upgrades, and restarts until deleted manually.
+5. Use **Review WASP tracks** after a normal WASP scan to compare stored title/album metadata with candidate identities. The scan now saves a *bounded-memory, on-disk-staged* local track-metadata snapshot in the same SQLite database without reading audio files or rescanning music folders. Ambiguous matches stay suggestions; you can approve or remove individual track assignments manually.
+
+The Deezer example `Do You Mind (Remix)` can be inspected by entering ID `3997559611` or ISRC `EEHU32600841`. The MP3 may contain `TXXX:SOURCEID`, `TSRC`, title, artist credits and a barcode. Existing WASP `/api/tracks` does not expose all embedded identifiers, so current automatic comparisons are often **suggested**, not **verified**. The later WASP update should pass those identifiers from WASP's existing metadata cache where available.
+
+**Future WASP integration contract (not installed in this release):** A WASP deployer without BioScrapper continues to use existing embedded tags, MusicBrainz, Wikidata, Wikipedia/Last.fm and HIVE metadata as before. With BioScrapper configured and reachable, WASP should prefer verified BioScrapper identities and saved information, and fall back to its current providers for missing fields, outages and unresolved names. Do not block or redirect playback based on an unresolved identity. HIVE play counts remain separate from provider popularity rankings.
+
+### Operations & safety
+
+- Only the administrator may register identities, trigger catalogue collection, look up provider credits, approve matches or delete a decision.
+- Public visitors see only previously scraped artist photo profiles, exactly as before. They cannot view the complete WASP track snapshot or admin identity registry.
+- The BioScrapper read API remains authenticated using the existing key; no new username, password or external API key is required.
+- Identity metadata and catalogue collection is **manual/on-demand**, not a new automatic network sweep over thousands of artists. Regular WASP discovery still compares catalogue revisions and only saves its existing public track records.
+- Metadata provider requests use fixed HTTPS endpoints, a 1+ second MusicBrainz rate limit, bounded response sizes, and follow no HTTP redirects. Failure cannot delete previously saved data.
+- Upgrade by uploading the **full ZIP contents into the GitHub repository root**, verifying GitHub Actions passes, and in Portainer choosing **Re-pull image and redeploy**. Preserve `BIOSCRAPPER_DOWNLOAD_HOST` and `/download`; do not recreate the volume or reset admin credentials. The database migration is additive.
+- Neither WASP code nor its stable deployed version is altered by BioScrapper v0.1.8.
+
 # BioScrapper
 
 An independent, self-hosted artist information bank with a WebUI, persistent gallery collection, and REST API. Designed to run alongside WASP without modifying WASP.
@@ -67,9 +93,9 @@ Keep port 8787 private or behind an authenticated HTTPS reverse proxy. Keep your
 
 ## Limitations
 
-- The artist information bank collects supported Last.fm metadata on demand. Wikipedia biographies, historical lineup rosters, and events are **not yet automatically imported**; they remain planned for separate integrations.
+- The artist information bank collects supported Last.fm metadata on demand. Verified artist-specific Wikipedia biographies and MusicBrainz/Wikidata facts can now be used as fallbacks, while historical lineup rosters and events are not yet imported.
 - WASP has no dedicated public artist-list endpoint in the examined stable source. Discovering artists requires one large read-only catalogue request per revision.
-- An ambiguous WASP artist name must be manually matched to the correct artist identity in BioScrapper.
+- Artist identity variants with identical names can now be registered separately. Exact IDs can verify matches; uncertain name/title matches require administrator review. WASP itself still groups artists by name until a later WASP update.
 - No live external-source access or Docker build was possible in the authoring environment; review CI results and test on your own installation.
 
 ## Updating from v0.1.1 to v0.1.2

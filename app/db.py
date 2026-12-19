@@ -40,6 +40,38 @@ CREATE TABLE IF NOT EXISTS artist_information(
  artist_id TEXT NOT NULL, identity_source TEXT NOT NULL, section TEXT NOT NULL,
  data TEXT NOT NULL, source_url TEXT NOT NULL, fetched_at INTEGER NOT NULL,
  PRIMARY KEY (artist_id,identity_source,section));
+-- Multiple real musicians may share one WASP display name. These identities
+-- are independent of the legacy name-keyed artists table and its images.
+CREATE TABLE IF NOT EXISTS artist_identities(
+ id TEXT PRIMARY KEY, artist_id TEXT NOT NULL, label TEXT NOT NULL,
+ disambiguation TEXT NOT NULL DEFAULT '', musicbrainz_id TEXT NOT NULL DEFAULT '',
+ deezer_artist_id TEXT NOT NULL DEFAULT '', lastfm_name TEXT NOT NULL DEFAULT '',
+ source_details TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_identity_mbid ON artist_identities(musicbrainz_id) WHERE musicbrainz_id<>'';
+CREATE UNIQUE INDEX IF NOT EXISTS idx_identity_deezer ON artist_identities(deezer_artist_id) WHERE deezer_artist_id<>'';
+CREATE INDEX IF NOT EXISTS idx_identity_parent ON artist_identities(artist_id);
+CREATE TABLE IF NOT EXISTS identity_information(
+ identity_id TEXT NOT NULL, section TEXT NOT NULL, data TEXT NOT NULL,
+ source_url TEXT NOT NULL, fetched_at INTEGER NOT NULL,
+ PRIMARY KEY (identity_id,section));
+CREATE TABLE IF NOT EXISTS identity_recordings(
+ identity_id TEXT NOT NULL, provider TEXT NOT NULL, recording_id TEXT NOT NULL,
+ title TEXT NOT NULL, title_key TEXT NOT NULL, isrcs TEXT NOT NULL DEFAULT '[]',
+ album TEXT NOT NULL DEFAULT '', barcode TEXT NOT NULL DEFAULT '',
+ duration TEXT NOT NULL DEFAULT '', artist_ids TEXT NOT NULL DEFAULT '[]',
+ collected_at INTEGER NOT NULL, PRIMARY KEY(identity_id,provider,recording_id));
+CREATE INDEX IF NOT EXISTS idx_recording_identity_title ON identity_recordings(identity_id,title_key);
+CREATE TABLE IF NOT EXISTS track_identity_matches(
+ track_key TEXT PRIMARY KEY, artist_id TEXT NOT NULL,
+ identity_id TEXT, status TEXT NOT NULL, evidence TEXT NOT NULL,
+ track_metadata TEXT NOT NULL,updated_at INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS wasp_track_evidence(
+ track_key TEXT NOT NULL, name_key TEXT NOT NULL, title TEXT NOT NULL, album TEXT NOT NULL,
+ metadata TEXT NOT NULL, revision TEXT NOT NULL, updated_at INTEGER NOT NULL,
+ PRIMARY KEY(track_key,name_key));
+CREATE INDEX IF NOT EXISTS idx_wasp_evidence_artist ON wasp_track_evidence(name_key,track_key);
+
+
 '''
 
 def now():return int(time.time())
@@ -75,7 +107,8 @@ def init_db():
         if 'priority_at' not in columns:
             conn.execute('ALTER TABLE jobs ADD COLUMN priority_at INTEGER NOT NULL DEFAULT 0')
         for column,definition in [('job_type', "TEXT NOT NULL DEFAULT 'full'"),
-                                  ('force_metadata', 'INTEGER NOT NULL DEFAULT 0')]:
+                                  ('force_metadata', 'INTEGER NOT NULL DEFAULT 0'),
+                                  ('identity_id', "TEXT NOT NULL DEFAULT ''")]:
             if column not in columns: conn.execute(f'ALTER TABLE jobs ADD COLUMN {column} {definition}')
         conn.execute('CREATE INDEX IF NOT EXISTS idx_jobs_artist_identity_status ON jobs(artist_id,identity_source,status)')
         for key,value in [('server_url',config.WASP_SERVER_URL),('catalogue_revision',''),('last_wasp_sync','0'),('last_wasp_error',''),('collection_error','')]:
@@ -108,13 +141,14 @@ def upsert_artist(conn,name,count):
 
 def source_key(row):return (row['source_url'] or row['source_name']).strip().casefold()
 
-def queue_job(conn,artist_id,identity_source,*,manual=False,job_type='full',force_metadata=False,on_demand=False):
+def queue_job(conn,artist_id,identity_source,*,manual=False,job_type='full',force_metadata=False,on_demand=False,identity_id=''):
     """Deduplicate requests and keep newer manual work ahead of queued work."""
-    if job_type not in ('full', 'information'):raise ValueError('Invalid job type')
+    if job_type not in ('full', 'information','identity'):raise ValueError('Invalid job type')
+    if job_type=='identity' and not identity_id:raise ValueError('Identity job must name an identity')
     rows=conn.execute("SELECT id,status,job_type,force_metadata FROM jobs "
-        "WHERE artist_id=? AND identity_source=? AND status IN ('queued','running') "
+        "WHERE artist_id=? AND identity_source=? AND identity_id=? AND status IN ('queued','running') "
         "ORDER BY CASE WHEN status='queued' THEN 0 ELSE 1 END,id",
-        (artist_id,identity_source)).fetchall()
+        (artist_id,identity_source,identity_id)).fetchall()
     existing=None
     for row in rows:
         if row['status']=='running' and force_metadata:continue
@@ -123,7 +157,7 @@ def queue_job(conn,artist_id,identity_source,*,manual=False,job_type='full',forc
         break
     if existing:
         if existing['status']=='queued':
-            new_type='full' if job_type=='full' or existing['job_type']=='full' else 'information'
+            new_type='identity' if job_type=='identity' else ('full' if job_type=='full' or existing['job_type']=='full' else 'information')
             if manual:
                 conn.execute("UPDATE jobs SET queue_kind='manual',priority_at=?,job_type=?,force_metadata=? WHERE id=?",
                     (time.time_ns(),new_type,int(force_metadata or existing['force_metadata']),existing['id']))
@@ -132,9 +166,9 @@ def queue_job(conn,artist_id,identity_source,*,manual=False,job_type='full',forc
                     (new_type,int(force_metadata or existing['force_metadata']),existing['id']))
         return existing['id']
     kind='manual' if manual else ('on_demand' if on_demand else 'auto')
-    conn.execute("INSERT INTO jobs(artist_id,identity_source,status,created_at,queue_kind,priority_at,job_type,force_metadata) "
-        "VALUES (?,?,?,?,?,?,?,?)",(artist_id,identity_source,'queued',now(),kind,
-        time.time_ns() if kind!='auto' else 0,job_type,int(force_metadata)))
+    conn.execute("INSERT INTO jobs(artist_id,identity_source,status,created_at,queue_kind,priority_at,job_type,force_metadata,identity_id) "
+        "VALUES (?,?,?,?,?,?,?,?,?)",(artist_id,identity_source,'queued',now(),kind,
+        time.time_ns() if kind!='auto' else 0,job_type,int(force_metadata),identity_id))
     return conn.execute('SELECT last_insert_rowid()').fetchone()[0]
 
 QUEUE_ORDER="CASE WHEN j.queue_kind='manual' THEN 0 WHEN j.queue_kind='on_demand' THEN 1 ELSE 2 END, j.priority_at DESC, j.id ASC"

@@ -1,4 +1,4 @@
-# BioScrapper API — v0.1.7
+# BioScrapper API — v0.1.8
 
 Base URL: `http://YOUR_SERVER_IP:8787` or your configured reverse-proxy address.
 
@@ -84,3 +84,55 @@ GET /api/public/artists/{artist_id}
 ```
 
 `similar_artists[].artist_id` is only populated when a unique matching artist already has saved images. A `null` value means no public profile link is available. These endpoints **never enqueue collection jobs**; the protected information API remains the supported way for WASP to request missing data. Signed media URLs can expire even though images are retained on disk.
+
+## v0.1.8 — Identity-aware catalogue & matching endpoints
+
+The legacy `/api/v1/artists` endpoint still returns one name-keyed WASP artist group. The new identity endpoints distinguish two real artists sharing that display name. Only the **administrator** can create or alter identity assignments.
+
+### Read-only, X-API-Key protected (future WASP integration)
+
+```http
+GET /api/v1/artists/{artist_id}/identities
+X-API-Key: YOUR_PRIVATE_API_KEY
+
+GET /api/v1/identities/{identity_id}/information
+X-API-Key: YOUR_PRIVATE_API_KEY
+
+GET /api/v1/identities/{identity_id}/catalogue?limit=100&offset=0
+X-API-Key: YOUR_PRIVATE_API_KEY
+
+POST /api/v1/artists/{artist_id}/resolve
+X-API-Key: YOUR_PRIVATE_API_KEY
+Content-Type: application/json
+
+{"track_key":"wasp-track-123","artist":"Kyla","title":"Do You Mind (Remix)","album":"Do You Mind (Remix)","isrc":"EEHU32600841","deezer_track_id":"3997559611","musicbrainz_artist_ids":[],"deezer_artist_ids":[]}
+
+GET /api/v1/artists/{artist_id}/track-identity?track_key=wasp-track-123
+X-API-Key: YOUR_PRIVATE_API_KEY
+```
+
+`/resolve` **never** contacts external sources or changes the database. It returns `verified` (only for unique exact provider ID matches), `suggested`, `unresolved`, or `approved` for a previously approved mapping. Non-unique artist names, similar artists, genres and fuzzy titles are **never** sufficient for automatic verification. An ISRC with title match alone is a suggestion unless the artist identifier is independently verified. For an unresolved result, WASP must continue its existing artist behavior. The `identity_id` remains `null` for unapproved suggestions.
+
+The identity information endpoint contains a `sections` dictionary with provider attribution and collection time. It may include `facts` in addition to `biography`, `popular_tracks`, `tags`, and `similar_artists`. Last.fm (HTML, no API key) takes priority only when its page is verified against the MBID or manually pinned for that identity; otherwise name-only ambiguous Last.fm data is **not** copied into separate identities. MusicBrainz, identity-linked Wikipedia, Wikidata and Deezer fill missing fields.
+
+### Administrator-only routes (bearer session)
+
+```http
+GET  /api/admin/identity/search?name=Kyla
+POST /api/admin/identity/lookup-track
+     {"deezer_track_id":"3997559611","isrc":"EEHU32600841"}
+POST /api/admin/artists/{artist_id}/identities
+     {"label":"Kyla","disambiguation":"British UK funky singer","musicbrainz_id":"...","deezer_artist_id":"...","lastfm_name":""}
+POST /api/admin/identities/{identity_id}/collect
+GET  /api/admin/artists/{artist_id}/wasp-tracks?limit=20&offset=0
+POST /api/admin/artists/{artist_id}/matches
+     {"track_key":"wasp-track-123","title":"Do You Mind (Remix)","album":"..."}
+POST /api/admin/artists/{artist_id}/matches/approve
+     {"track_key":"wasp-track-123","identity_id":"..."}
+GET  /api/admin/artists/{artist_id}/matches
+DELETE /api/admin/artists/{artist_id}/matches?track_key=wasp-track-123
+```
+
+Lookup suggestions require explicit administrator acceptance; they never create an identity by themselves. Catalogue jobs join the pre-existing manual-priority queue. The WASP track snapshot is sourced from the existing `/api/tracks` catalogue and refreshed only when WASP's catalogue revision changes, with atomic staging to preserve the prior snapshot on incomplete scans.
+
+**Availability and backwards compatibility:** These new endpoints are optional. WASP is unchanged in v0.1.8 and does not call them yet. A future WASP setting should prefer BioScrapper when reachable and gracefully fall back to WASP's current metadata system when unavailable. The original public artist/gallery APIs and signed image links are preserved.

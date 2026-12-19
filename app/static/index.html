@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>BioScrapper · Artist Information Bank</title><link href="/static/style.css?v=0.1.7" rel="stylesheet"></head>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="color-scheme" content="dark"><title>BioScrapper · Artist Information Bank</title><link href="/static/style.css?v=0.1.8" rel="stylesheet"></head>
 <body>
 <div id="publicSite" class="public-site">
  <header class="public-header">
@@ -65,13 +65,13 @@ X-API-Key: YOUR_PRIVATE_API_KEY</code></pre></article>
       </div></div>
    </section>
  </main>
- <footer class="public-footer"><span><span class="logo mini">B</span> BioScrapper <span class="footer-separator">/</span> Artist Information Bank</span><span>v0.1.7 · Scraped artist profiles and API docs</span></footer>
+ <footer class="public-footer"><span><span class="logo mini">B</span> BioScrapper <span class="footer-separator">/</span> Artist Information Bank</span><span>v0.1.8 · Scraped artist profiles and API docs</span></footer>
 </div>
 <div id="login" class="login-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="loginTitle">
  <div class="login-card"><button id="closeLogin" class="login-close" type="button" aria-label="Close login">✕</button><div class="brand large"><span class="logo">B</span><span>BioScrapper</span></div><h2 id="loginTitle">Administrator sign in</h2><p>Enter your account credentials to access the management dashboard.</p><form id="loginForm"><label for="username">Username</label><input id="username" type="text" placeholder="admin" autocomplete="username" maxlength="32" required><label for="password">Password</label><input id="password" type="password" placeholder="Your administrator password" required autocomplete="current-password"><button class="primary full" type="submit">Sign in</button></form><div id="loginError" role="status" class="error"></div><p class="muted small">No registration is available. Administrator access is managed locally.</p></div>
 </div>
 <div id="app" class="shell hidden">
-<aside class="sidebar"><div class="brand"><span class="logo">B</span><span>BioScrapper</span></div><p class="tagline">ARTIST INFORMATION BANK</p><nav><button class="nav active" data-tab="overview">Overview</button><button class="nav" data-tab="artists">Artists</button><button class="nav" data-tab="completed">Scraped Artists</button><button class="nav" data-tab="settings">Connections & Settings</button><button class="nav" data-tab="api">API Access</button></nav><div class="side-bottom"><small>v0.1.7 · Standalone Docker service</small><button id="viewPublic" class="subtle" type="button">View public site</button><button id="logout" class="subtle">Sign out</button></div></aside>
+<aside class="sidebar"><div class="brand"><span class="logo">B</span><span>BioScrapper</span></div><p class="tagline">ARTIST INFORMATION BANK</p><nav><button class="nav active" data-tab="overview">Overview</button><button class="nav" data-tab="artists">Artists</button><button class="nav" data-tab="completed">Scraped Artists</button><button class="nav" data-tab="settings">Connections & Settings</button><button class="nav" data-tab="api">API Access</button></nav><div class="side-bottom"><small>v0.1.8 · Standalone Docker service</small><button id="viewPublic" class="subtle" type="button">View public site</button><button id="logout" class="subtle">Sign out</button></div></aside>
 <main class="content">
 <header><div><h1 id="pageTitle">Overview</h1><p id="pageSubtitle">Live collection, image storage and provider status</p></div><span id="serviceBadge" class="status-badge">Checking WASP…</span></header>
 <section id="overview" class="panel">
@@ -99,6 +99,35 @@ X-API-Key: YOUR_PRIVATE_API_KEY</code></pre></article>
    <p id="infoBankMessage" class="small muted" role="status" aria-live="polite"></p>
    <div id="infoBankContent" class="info-bank-content">Choose an artist to see saved information.</div>
  </section>
+ <details class="identity-manager" id="identityManager">
+  <summary>Artist identity registry <span class="muted small">Separate artists with the same name, e.g. Kyla or Leo</span></summary>
+  <p class="small muted">Name alone never verifies an artist. Save a MusicBrainz or Deezer artist ID, then collect its catalogue. Existing WASP tracks and MP3 files remain unchanged.</p>
+  <div id="identityList" class="identity-list" aria-live="polite">Choose an artist to view its identities.</div>
+  <div class="identity-form">
+   <label for="identitySearchName">Find possible identities (manual review)</label>
+   <div class="row wrap"><input id="identitySearchName" placeholder="Search artist name" style="flex:1;min-width:150px"><button id="identitySearchButton" type="button">Find identities</button></div>
+   <div id="identitySuggestions" class="identity-suggestions"></div>
+   <label for="identityVariantLabel">Artist name</label><input id="identityVariantLabel" placeholder="Kyla">
+   <label for="identityVariantDisambiguation">Distinguishing description</label><input id="identityVariantDisambiguation" placeholder="British UK funky singer; Filipino R&B singer">
+   <div class="identity-fields"><div><label for="identityMBID">MusicBrainz Artist ID</label><input id="identityMBID" placeholder="UUID"></div><div><label for="identityDeezerId">Deezer Artist ID</label><input id="identityDeezerId" placeholder="Numeric ID"></div></div>
+   <label for="identityLastfmName">Verified Last.fm artist-page name (optional)</label><input id="identityLastfmName" placeholder="Only pin if the Last.fm page belongs to this exact musician"><p class="small muted">Last.fm takes priority when its page is verified by MusicBrainz ID or deliberately pinned here. Otherwise BioScrapper will not reuse an ambiguous name-only biography.</p>
+   <p class="small muted">At least one verified provider ID is required. Different identities may use the same displayed name.</p>
+   <div class="row wrap"><button class="primary" type="button" id="identitySaveButton">Save artist identity</button><span id="identityStatus" class="small muted" role="status"></span></div>
+  </div>
+  <div class="identity-test">
+   <h4>Inspect recording metadata &amp; compare catalogue</h4>
+   <div class="identity-fields"><div><label for="identityTrackKey">WASP track ID (optional for preview)</label><input id="identityTrackKey" placeholder="Stable ID / hash"></div><div><label for="identityTrackTitle">Track title</label><input id="identityTrackTitle" placeholder="Do You Mind (Remix)"></div></div>
+   <div class="identity-fields"><div><label for="identityISRC">ISRC from MP3</label><input id="identityISRC" placeholder="EEHU32600841"></div><div><label for="identityTrackDeezer">Deezer track ID from MP3</label><input id="identityTrackDeezer" placeholder="3997559611"></div></div>
+   <label for="identityTrackAlbum">Album / release</label><input id="identityTrackAlbum" placeholder="Do You Mind (Remix)">
+   <div class="row wrap"><button id="identityTrackLookup" type="button">Look up recording credits</button><button id="identityTrackMatch" type="button" class="primary">Compare with saved catalogues</button></div>
+   <div id="identityMatchOutput" class="identity-suggestions small muted" role="status">Results are suggestions until a provider ID verifies the identity or an administrator approves.</div>
+   <div class="identity-test"><div class="row between wrap"><h4>WASP catalogue comparison</h4><button id="identityWaspTracksLoad" type="button">Review WASP tracks</button></div>
+    <p class="small muted">These titles and albums are saved during the existing WASP scan. Matching is non-destructive; pending cases stay with their original WASP artist name.</p>
+    <div id="identityWaspTracksList" class="identity-suggestions"></div>
+    <div class="row wrap"><button id="identityWaspTracksPrev" type="button">Previous</button><span id="identityWaspTracksPage" class="small muted">Not loaded</span><button id="identityWaspTracksNext" type="button">Next</button></div>
+   </div>
+  </div>
+ </details>
 </div><div><h3>Gallery preview</h3><p class="small muted">Images are stored inside the mounted /download volume, not WASP.</p><div id="galleryPreview" class="gallery-grid"></div></div></div></article>
 </section>
 <section id="completed" class="panel hidden">
@@ -131,5 +160,5 @@ GET /api/v1/artists/{id}/information</pre><p class="small muted">Gallery API ret
    <div class="viewer-bottom"><div class="viewer-caption"><span id="viewerCount"></span><a id="viewerSource" target="_blank" rel="noopener noreferrer">Original image page ↗</a></div><div id="viewerThumbs" class="viewer-thumbnails" aria-label="Gallery thumbnails"></div></div>
   </div>
  </div>
-<script src="/static/main.js?v=0.1.7" defer></script>
+<script src="/static/main.js?v=0.1.8" defer></script>
 </body></html>

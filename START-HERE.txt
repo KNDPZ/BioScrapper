@@ -1,12 +1,16 @@
-BioScrapper v0.1.7 — Public Artist Profiles & Thumbnail Galleries
+BioScrapper v0.1.8 — Artist Identity Registry & Multi-Provider Information Bank
 
-1. Download BioScrapper-v0.1.7-FULL-GITHUB-ROOT-READY.zip.
-2. Extract the ZIP and upload all its contents (including .github) directly to your BioScrapper GitHub repository root, replacing previous files.
-3. Commit to main; confirm GitHub Actions publishes the updated container image.
-4. Portainer → Stacks → BioScrapper → Re-pull image and redeploy. Keep BIOSCRAPPER_DOWNLOAD_HOST and your existing /download storage unchanged.
-5. Check http://YOUR_SERVER_IP:8787/health must report version 0.1.7. Press Ctrl+Shift+R once to refresh the UI.
-6. On the public landing page click an artist: saved biography, top tracks, tags, similar artists and full photo gallery should be visible.
-7. Click a tag to view other scraped artists tagged alike; click a similar artist only when its profile is already scraped.
-8. In the photo gallery modal use arrows, thumbnails or keyboard arrows. Login and admin settings stay where they were.
+DIRECT GITHUB UPLOAD (recommended):
+1. Download BioScrapper-v0.1.8-FULL-GITHUB-ROOT-READY.zip, and extract it.
+2. Upload the extracted FILES AND FOLDERS (including .github) to your GitHub BioScrapper repository ROOT, overwriting existing source files. Do not upload the ZIP itself.
+3. Commit to main. Verify GitHub Actions finishes its test and Docker image build successfully.
+4. In Portainer > Stacks > BioScrapper, use Re-pull image and redeploy. Keep BIOSCRAPPER_DOWNLOAD_HOST and the same persistent /download directory; do not remove the volume.
+5. Visit http://YOUR_SERVER_IP:8787/health and verify version 0.1.8; hard-refresh the WebUI (Ctrl+Shift+R).
+6. Log in > Artists > select Kyla or Leo > expand Artist identity registry. Use Search identities or Look up recording credits, choose accurate MusicBrainz/Deezer artist IDs, save distinct variants, and click Collect catalogue.
+7. After the jobs finish, use Review WASP tracks to inspect suggestions. Approve ambiguous songs individually; no MP3s or WASP source code are modified.
+8. BioScrapper uses verified Last.fm HTML metadata first where possible, then identity-specific MusicBrainz, Wikipedia, Wikidata and Deezer fallback sources. Previously saved information remains in /download/state.
+9. WASP still operates independently using its own metadata system. The future WASP update may optionally prefer BioScrapper when available; this package does NOT change WASP.
 
-Update-only ZIP: For an existing v0.1.6 Git checkout, use the included PowerShell installer or manually overwrite only the changed files, preserving their folder paths.
+UPDATE-ONLY: BioScrapper-v0.1.8-UPDATE-ONLY.zip contains only new/changed repository files for an EXACT v0.1.7 Git checkout; overwrite while preserving subfolders. Use full ZIP if updating GitHub through the web interface.
+
+Validation: 53 automated tests passed locally. Source-provider availability, Docker deployment and live browser behavior must still be checked after deploy.

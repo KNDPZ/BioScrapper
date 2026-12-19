@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from . import config, db as store, provider, information, wasp
+from . import config, db as store, provider, information, wasp, identity_bank
 
 log=logging.getLogger('bioscrapper.worker')
 
@@ -79,7 +79,14 @@ class Worker:
                 return
             conn.execute("UPDATE jobs SET status='running',started_at=?,attempts=attempts+1 WHERE id=?",(store.now(),job['id']))
         try:
-            if job.get('job_type','full')=='information':
+            if job.get('job_type')=='identity':
+                ident=identity_bank.get_identity(job.get('identity_id',''))
+                if not ident or ident['artist_id']!=artist['id']:
+                    raise ValueError('Artist identity no longer exists')
+                result=identity_bank.collect_identity(ident)
+                if result['catalogue']['errors'] and not result['catalogue']['new_or_updated'] and not result['information']['saved']:
+                    raise identity_bank.ProviderUnavailable('All catalogue/metadata providers failed: '+str(result)[:180])
+            elif job.get('job_type','full')=='information':
                 result=information.collect_information(artist,force=bool(job.get('force_metadata')))
                 if result.get('retry_after'):
                     self.cooldown_until=max(self.cooldown_until,time.time()+result['retry_after'])

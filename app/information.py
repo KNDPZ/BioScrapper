@@ -293,6 +293,7 @@ def collect_information(artist, *, force=False, client=None):
     own=client is None
     client=client or LastfmHtmlClient()
     saved=[];errors={};retry_after=0
+    fallback_needed=[]
     try:
         for section in missing:
             with store.db() as conn:
@@ -316,10 +317,25 @@ def collect_information(artist, *, force=False, client=None):
                 errors[section]=str(exc)[:250]
                 retry_after=1800
                 LOG.warning('Last.fm refused HTML page collection for %s: %s',artist['name'],exc)
+                fallback_needed.extend([s for s in missing if s not in saved])
                 break
             except (LastfmError, provider.ProviderError, ValueError, TypeError, AttributeError) as exc:
                 errors[section]=str(exc)[:250]
                 LOG.warning('Last.fm HTML %s for %s: %s',section,artist['name'],str(exc)[:200])
+                fallback_needed.append(section)
+        if fallback_needed:
+            from . import identity_bank
+            alternatives=identity_bank.fallback_for_artist(artist,fallback_needed)
+            for section,entry in alternatives.items():
+                if not entry.get('data'):continue
+                with store.db() as conn:
+                    current=store.get_artist(conn,artist['id'])
+                    if not current or store.source_key(current)!=identity:break
+                    conn.execute('''INSERT INTO artist_information(artist_id,identity_source,section,data,source_url,fetched_at)
+                        VALUES(?,?,?,?,?,?) ON CONFLICT(artist_id,identity_source,section)
+                        DO UPDATE SET data=excluded.data,source_url=excluded.source_url,fetched_at=excluded.fetched_at''',
+                        (artist['id'],identity,section,json.dumps(entry['data'],ensure_ascii=False),entry['source_url'],store.now()))
+                saved.append(section);errors.pop(section,None)
         return {'status':'partial' if errors else 'collected', 'saved':saved,
                 'errors':errors, 'retry_after':retry_after}
     finally:

@@ -13,7 +13,7 @@ from fastapi import FastAPI,Request,HTTPException,Depends
 from fastapi.responses import JSONResponse,HTMLResponse,FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel,Field
-from . import config, db as store, jobs, provider, information, wasp
+from . import config, db as store, jobs, provider, information, wasp, identity_bank
 
 logging.basicConfig(level=logging.INFO,format='%(asctime)s %(levelname)s %(name)s %(message)s')
 _sessions:dict[str,float]={}
@@ -30,7 +30,7 @@ async def lifespan(app:FastAPI):
     yield
     jobs.worker.close()
 
-app=FastAPI(title='BioScrapper',version='0.1.7',docs_url=None,redoc_url=None,openapi_url='/openapi.json',lifespan=lifespan)
+app=FastAPI(title='BioScrapper',version='0.1.8',docs_url=None,redoc_url=None,openapi_url='/openapi.json',lifespan=lifespan)
 app.mount('/static',StaticFiles(directory=str(Path(__file__).parent/'static')),name='static')
 
 @app.middleware('http')
@@ -62,6 +62,32 @@ class ConfigUpdate(BaseModel):server_url:str='';auto_collect:bool=True;max_image
 class IdentityUpdate(BaseModel):source_name:str=Field('',max_length=200);source_url:str=Field('',max_length=800);bio:str=Field('',max_length=10000);bio_source:str=Field('',max_length=800)
 class PasswordUpdate(BaseModel):old_password:str;new_password:str
 
+class IdentityVariant(BaseModel):
+    label:str=Field(min_length=1,max_length=200)
+    disambiguation:str=Field('',max_length=250)
+    musicbrainz_id:str=Field('',max_length=36)
+    deezer_artist_id:str=Field('',max_length=18)
+    lastfm_name:str=Field('',max_length=200)
+
+class TrackMatchRequest(BaseModel):
+    track_key:str=Field('',max_length=300)
+    artist:str=Field('',max_length=300)
+    title:str=Field('',max_length=300)
+    album:str=Field('',max_length=300)
+    isrc:str=Field('',max_length=32)
+    deezer_track_id:str=Field('',max_length=25)
+    musicbrainz_artist_ids:list[str]=Field(default_factory=list,max_length=30)
+    deezer_artist_ids:list[str]=Field(default_factory=list,max_length=30)
+
+class MatchApproval(BaseModel):
+    track_key:str=Field(min_length=1,max_length=300)
+    identity_id:str=Field(min_length=1,max_length=80)
+
+class TrackLookupRequest(BaseModel):
+    deezer_track_id:str=Field('',max_length=25)
+    isrc:str=Field('',max_length=32)
+
+
 @app.get('/',response_class=HTMLResponse)
 def home():
     return FileResponse(Path(__file__).parent/'static'/'index.html',media_type='text/html',headers={
@@ -69,7 +95,7 @@ def home():
         'Cache-Control':'no-store'})
 
 @app.get('/health')
-def health():return {'status':'ok','app':'BioScrapper','version':'0.1.7'}
+def health():return {'status':'ok','app':'BioScrapper','version':'0.1.8'}
 
 @app.post('/api/login')
 def login(payload:Login,request:Request):
@@ -280,6 +306,183 @@ def identity(artist_id:str,payload:IdentityUpdate,_=Depends(admin)):
         jid=store.queue_job(conn,artist_id,store.source_key(current),manual=True)
     jobs.worker.wakeup.set()
     return {'ok':True,'job_id':jid,'artist':build_artist(current)}
+
+# Artist identities are independent of the single legacy WASP name grouping.
+# None of these endpoints changes WASP files or its playback catalogue.
+@app.get('/api/admin/identity/search')
+def search_identity_candidates(name:str,_=Depends(admin)):
+    if not 2<=len(name.strip())<=120:raise HTTPException(422,'Enter a name between 2 and 120 characters')
+    client=identity_bank.CatalogueClient()
+    found=[];errors={}
+    try:
+        try:
+            result=client.search_artist(name)
+            found.extend([{'provider':'musicbrainz','id':x['id'],'name':x.get('name',''),
+                'disambiguation':x.get('disambiguation',''), 'country':x.get('country',''),
+                'score':x.get('score',0)} for x in result.get('artists',[]) if x.get('id') and identity_bank.MBID_RE.fullmatch(x['id'])][:10])
+        except (identity_bank.ProviderUnavailable,ValueError) as exc:errors['musicbrainz']=str(exc)
+        try:
+            result=client.deezer_search_artist(name)
+            found.extend([{'provider':'deezer','id':str(x['id']),'name':x.get('name',''),
+                'disambiguation':'', 'score':0} for x in result.get('data',[]) if str(x.get('id','')).isdecimal()][:10])
+        except (identity_bank.ProviderUnavailable,ValueError) as exc:errors['deezer']=str(exc)
+    finally:client.close()
+    return {'items':found,'errors':errors,'automatic_assignment':False}
+
+@app.post('/api/admin/identity/lookup-track')
+def lookup_identity_from_track(payload:TrackLookupRequest,_=Depends(admin)):
+    if not payload.deezer_track_id and not payload.isrc:raise HTTPException(422,'Provide a Deezer track ID or ISRC')
+    client=identity_bank.CatalogueClient()
+    matches=[];errors={}
+    try:
+        if payload.deezer_track_id:
+            if not payload.deezer_track_id.isdecimal():raise HTTPException(422,'Invalid Deezer track ID')
+            try:
+                hit=client.deezer_track(payload.deezer_track_id)
+                artists={}
+                for a in [hit.get('artist') or {},*(hit.get('contributors') or [])]:
+                    if isinstance(a,dict) and str(a.get('id','')).isdecimal():
+                        artists[str(a['id'])]=a.get('name','')
+                matches.append({'provider':'deezer','track_id':str(hit.get('id','')),
+                    'title':hit.get('title',''),'isrc':hit.get('isrc',''),
+                    'artists':[{'provider_artist_id':k,'name':v} for k,v in artists.items()]})
+            except (identity_bank.ProviderUnavailable,ValueError) as exc:errors['deezer']=str(exc)
+        if payload.isrc:
+            if not identity_bank.ISRC_RE.fullmatch(payload.isrc.upper()):raise HTTPException(422,'Invalid ISRC')
+            try:
+                hits=client.by_isrc(payload.isrc.upper())
+                for recording in (hits.get('recordings') or [])[:20]:
+                    artists=[{'provider_artist_id':r.get('artist',{}).get('id',''),
+                        'name':r.get('artist',{}).get('name','')}
+                        for r in recording.get('artist-credit',[]) if isinstance(r,dict) and isinstance(r.get('artist'),dict)]
+                    matches.append({'provider':'musicbrainz','recording_id':recording.get('id',''),
+                        'title':recording.get('title',''),'isrc':payload.isrc.upper(),'artists':artists})
+            except (identity_bank.ProviderUnavailable,ValueError) as exc:errors['musicbrainz']=str(exc)
+    finally:client.close()
+    return {'recordings':matches,'errors':errors,'automatic_assignment':False}
+
+@app.get('/api/v1/artists/{artist_id}/identities')
+def artist_identities(artist_id:str,_=Depends(reader)):
+    with store.db() as conn:
+        if not store.get_artist(conn,artist_id):raise HTTPException(404,'Artist not found')
+    return {'artist_id':artist_id,'items':identity_bank.list_identities(artist_id)}
+
+@app.post('/api/admin/artists/{artist_id}/identities')
+def register_identity(artist_id:str,payload:IdentityVariant,_=Depends(admin)):
+    try:
+        ident=identity_bank.create_identity(artist_id,**payload.model_dump())
+    except ValueError as exc:raise HTTPException(422,str(exc)) from exc
+    return {'identity':ident,'existing_catalogue_preserved':True}
+
+@app.get('/api/v1/identities/{identity_id}/information')
+def identity_information(identity_id:str,_=Depends(reader)):
+    result=identity_bank.information_for(identity_id)
+    if not result:raise HTTPException(404,'Artist identity not found')
+    return result
+
+@app.get('/api/v1/identities/{identity_id}/catalogue')
+def identity_catalogue(identity_id:str,limit:int=100,offset:int=0,_=Depends(reader)):
+    identity=identity_bank.get_identity(identity_id)
+    if not identity:raise HTTPException(404,'Artist identity not found')
+    limit=max(1,min(limit,100));offset=max(0,offset)
+    with store.db() as conn:
+        total=conn.execute('SELECT COUNT(*) FROM identity_recordings WHERE identity_id=?',(identity_id,)).fetchone()[0]
+        rows=conn.execute('SELECT * FROM identity_recordings WHERE identity_id=? ORDER BY provider,title_key LIMIT ? OFFSET ?',(
+            identity_id,limit,offset)).fetchall()
+    return {'identity_id':identity_id,'total':total,'offset':offset,'limit':limit,
+        'items':[{**dict(row),'isrcs':json.loads(row['isrcs']),'artist_ids':json.loads(row['artist_ids'])} for row in rows]}
+
+@app.post('/api/admin/identities/{identity_id}/collect')
+def collect_identity(identity_id:str,_=Depends(admin)):
+    identity=identity_bank.get_identity(identity_id)
+    if not identity:raise HTTPException(404,'Artist identity not found')
+    with store.db() as conn:
+        artist=store.get_artist(conn,identity['artist_id'])
+        if not artist:raise HTTPException(404,'WASP artist not found')
+        jid=store.queue_job(conn,artist['id'],store.source_key(artist),manual=True,
+                job_type='identity',identity_id=identity_id)
+    jobs.worker.wakeup.set()
+    return {'job_id':jid,'queued':True,'priority':'manual','identity_id':identity_id}
+
+@app.get('/api/v1/artists/{artist_id}/track-identity')
+def stored_track_identity(artist_id:str,track_key:str,_=Depends(reader)):
+    if not track_key or len(track_key)>300:raise HTTPException(422,'Valid track key required')
+    with store.db() as conn:
+        if not store.get_artist(conn,artist_id):raise HTTPException(404,'Artist not found')
+    match=identity_bank.saved_match(artist_id,track_key)
+    return {'artist_id':artist_id,'track_key':track_key,'match':match,
+            'fallback':'Use existing WASP artist rendering when no verified or approved match is present'}
+
+@app.post('/api/v1/artists/{artist_id}/resolve')
+def resolve_track(artist_id:str,payload:TrackMatchRequest,_=Depends(reader)):
+    with store.db() as conn:
+        if not store.get_artist(conn,artist_id):raise HTTPException(404,'Artist not found')
+    # No automatic upstream lookup or storage mutation in the WASP-facing route.
+    if payload.track_key:
+        saved=identity_bank.saved_match(artist_id,payload.track_key)
+        if saved and saved['status']=='approved':
+            return {'status':'approved','identity_id':saved['identity_id'],
+                    'confidence':100,'candidates':[], 'requires_review':False, 'source':'administrator'}
+    return identity_bank.match_recording(artist_id,payload.model_dump())
+
+@app.post('/api/admin/artists/{artist_id}/matches')
+def evaluate_and_save_track(artist_id:str,payload:TrackMatchRequest,_=Depends(admin)):
+    with store.db() as conn:
+        if not store.get_artist(conn,artist_id):raise HTTPException(404,'Artist not found')
+    track=payload.model_dump()
+    result=identity_bank.match_recording(artist_id,track)
+    if not track.get('track_key'):
+        return {'saved':False,**result,'message':'Provide stable WASP track ID/hash to store this decision'}
+    try:identity_bank.save_match(artist_id,track['track_key'],track,result)
+    except ValueError as exc:raise HTTPException(422,str(exc)) from exc
+    return {'saved':True,**result}
+
+@app.post('/api/admin/artists/{artist_id}/matches/approve')
+def approve_track_match(artist_id:str,payload:MatchApproval,_=Depends(admin)):
+    try:return identity_bank.approve_match(artist_id,payload.track_key,payload.identity_id)
+    except ValueError as exc:raise HTTPException(422,str(exc)) from exc
+
+@app.get('/api/admin/artists/{artist_id}/wasp-tracks')
+def scan_track_matches(artist_id:str,limit:int=20,offset:int=0,_=Depends(admin)):
+    limit=max(1,min(limit,50));offset=max(0,offset)
+    with store.db() as conn:
+        artist=store.get_artist(conn,artist_id)
+        if not artist:raise HTTPException(404,'Artist not found')
+        key=store.identity_key(artist['name'])
+        count=conn.execute('SELECT COUNT(*) FROM wasp_track_evidence WHERE name_key=?',(key,)).fetchone()[0]
+        records=conn.execute('SELECT * FROM wasp_track_evidence WHERE name_key=? ORDER BY title,track_key LIMIT ? OFFSET ?',
+                             (key,limit,offset)).fetchall()
+    items=[]
+    for row in records:
+        metadata=json.loads(row['metadata'])
+        saved=identity_bank.saved_match(artist_id,row['track_key'])
+        if saved and saved['status']=='approved':
+            match={'status':'approved','identity_id':saved['identity_id'],'confidence':100,'candidates':[]}
+        else:match=identity_bank.match_recording(artist_id,metadata)
+        items.append({'track_key':row['track_key'],'title':row['title'],'album':row['album'],
+                      'metadata':metadata,'match':match})
+    return {'artist_id':artist_id,'items':items,'total':count,'limit':limit,'offset':offset,
+            'note':'Existing WASP track metadata usually lacks embedded Deezer and ISRC IDs; name/title matches need review.'}
+
+@app.delete('/api/admin/artists/{artist_id}/matches')
+def delete_track_match(artist_id:str,track_key:str,_=Depends(admin)):
+    if not track_key or len(track_key)>300:raise HTTPException(422,'Valid track key required')
+    with store.db() as conn:
+        row=conn.execute('SELECT 1 FROM track_identity_matches WHERE artist_id=? AND track_key=?',
+            (artist_id,track_key)).fetchone()
+        if not row:raise HTTPException(404,'Track mapping not found')
+        conn.execute('DELETE FROM track_identity_matches WHERE artist_id=? AND track_key=?',(artist_id,track_key))
+    return {'deleted':True,'track_key':track_key}
+
+@app.get('/api/admin/artists/{artist_id}/matches')
+def track_matches(artist_id:str,limit:int=50,offset:int=0,_=Depends(admin)):
+    limit=max(1,min(limit,100));offset=max(0,offset)
+    with store.db() as conn:
+        rows=conn.execute('SELECT * FROM track_identity_matches WHERE artist_id=? ORDER BY updated_at DESC,track_key LIMIT ? OFFSET ?',(
+            artist_id,limit,offset)).fetchall()
+        count=conn.execute('SELECT COUNT(*) FROM track_identity_matches WHERE artist_id=?',(artist_id,)).fetchone()[0]
+    return {'items':[{**dict(row),'evidence':json.loads(row['evidence']),'track_metadata':json.loads(row['track_metadata'])} for row in rows],
+        'total':count,'limit':limit,'offset':offset}
 
 @app.get('/api/admin/jobs')
 def job_list(limit:int=25,_=Depends(admin)):

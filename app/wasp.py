@@ -5,6 +5,9 @@ import json
 import os
 import re
 import socket
+import sqlite3
+import tempfile
+from pathlib import Path
 import time
 from collections import Counter
 from json import JSONDecodeError
@@ -112,8 +115,25 @@ def artist_names(row):
     return names
 
 
+def track_evidence(row):
+    """Take only playable-track identity facts; never cache stream URLs or files."""
+    key=str(row.get('id') or '').strip()[:300]
+    title=str(row.get('title') or '').strip()[:300]
+    if not key or not title:return []
+    item={'track_key':key,'title':title,'album':str(row.get('album') or '')[:300],
+          'artist':str(row.get('artist') or '')[:300],'duration':row.get('duration') or 0}
+    for field in ('isrc','deezer_track_id','source_id','sourceid','musicbrainz_artist_ids','deezer_artist_ids'):
+        if field in row and isinstance(row[field],(str,int,list)):
+            dest='deezer_track_id' if field in ('source_id','sourceid') else field
+            item[dest]=row[field]
+    return [(key,store.identity_key(name),title,item['album'],json.dumps(item,ensure_ascii=False))
+            for name in artist_names(row)]
+
+
 def scan_wasp(force=False,client=None):
     own=client is None
+    stage=None
+    stage_path=None
     if own:client=httpx.Client(timeout=httpx.Timeout(45,read=280),trust_env=False)
     try:
         info=detect_wasp(client)
@@ -122,10 +142,20 @@ def scan_wasp(force=False,client=None):
             return {'ok':False,'error':store.setting('last_wasp_error')}
         old_origin=store.setting('detected_origin')
         old_revision=store.setting('catalogue_revision')
-        if not force and old_origin==info['origin'] and old_revision==info['revision']:
+        if (not force and old_origin==info['origin'] and old_revision==info['revision']
+                and store.setting('track_evidence_revision')==info['revision']):
             store.set_setting('last_wasp_sync',store.now())
             return {'ok':True,'skipped':True,'count':0,**info}
         counts=Counter()
+        state_dir=config.DATA_DIR/'state'
+        state_dir.mkdir(parents=True,exist_ok=True)
+        # On-disk staging avoids storing tens of thousands of complete rows in RAM.
+        temp=tempfile.NamedTemporaryFile(prefix='wasp-evidence-',suffix='.sqlite',dir=state_dir,delete=False)
+        stage_path=Path(temp.name)
+        temp.close()
+        stage=sqlite3.connect(str(stage_path))
+        stage.execute('CREATE TABLE evidence(track_key TEXT,name_key TEXT,title TEXT,album TEXT,metadata TEXT,PRIMARY KEY(track_key,name_key))')
+        batch=[]
         url=info['origin']+'/api/tracks'
         with client.stream('GET',url,follow_redirects=False,timeout=httpx.Timeout(25,read=280)) as r:
             if r.status_code!=200 or 'json' not in r.headers.get('content-type','').lower():
@@ -135,19 +165,42 @@ def scan_wasp(force=False,client=None):
                 n+=1
                 if n>config.MAX_TRACKS:raise WaspscanError('Catalogue exceeds safety limit')
                 for name in artist_names(row):counts[name]+=1
+                batch.extend(track_evidence(row))
+                if len(batch)>=500:
+                    stage.executemany('INSERT OR REPLACE INTO evidence VALUES(?,?,?,?,?)',batch)
+                    stage.commit()
+                    batch.clear()
+        if batch:stage.executemany('INSERT OR REPLACE INTO evidence VALUES(?,?,?,?,?)',batch)
+        stage.commit()
+        evidence_count=stage.execute('SELECT COUNT(*) FROM evidence').fetchone()[0]
         with store.db() as conn:
+            # Promote the new snapshot transactionally only after the complete read.
+            cursor=stage.execute('SELECT track_key,name_key,title,album,metadata FROM evidence')
+            while True:
+                batch=cursor.fetchmany(500)
+                if not batch:break
+                conn.executemany('INSERT INTO wasp_track_evidence(track_key,name_key,title,album,metadata,revision,updated_at) '
+                    'VALUES(?,?,?,?,?,?,?) ON CONFLICT(track_key,name_key) DO UPDATE SET title=excluded.title, '
+                    'album=excluded.album,metadata=excluded.metadata,revision=excluded.revision,updated_at=excluded.updated_at',
+                    [(*row,info['revision'],store.now()) for row in batch])
+            conn.execute('DELETE FROM wasp_track_evidence WHERE revision<>?',(info['revision'],))
             for name,count in counts.items():
                 artist_id=store.upsert_artist(conn,name,count)
                 if artist_id and config.AUTO_COLLECT:
                     artist=store.get_artist(conn,artist_id)
                     has_images=conn.execute('SELECT 1 FROM images WHERE artist_id=? AND identity_source=? LIMIT 1',(artist_id,store.source_key(artist))).fetchone()
                     if not has_images:store.queue_job(conn,artist_id,store.source_key(artist))
-            # Only commit the revision after all artist records have been stored.
-            for key,value in [('detected_origin',info['origin']),('catalogue_revision',info['revision']),('detected_version',info['version']),('last_wasp_sync',str(store.now())),('last_wasp_error','')]:
+            for key,value in [('detected_origin',info['origin']),('catalogue_revision',info['revision']),
+                              ('detected_version',info['version']),('track_evidence_revision',info['revision']),
+                              ('last_wasp_sync',str(store.now())),('last_wasp_error','')]:
                 conn.execute('INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value',(key,str(value)))
-        return {'ok':True,'count':len(counts),'tracks':n,**info}
-    except (httpx.HTTPError,WaspscanError,ValueError) as e:
+        return {'ok':True,'count':len(counts),'tracks':n,'saved_track_evidence':evidence_count,**info}
+    except (httpx.HTTPError,WaspscanError,ValueError,sqlite3.Error,OSError) as e:
         store.set_setting('last_wasp_error',str(e)[:350])
         return {'ok':False,'error':str(e)[:350]}
     finally:
+        if stage is not None:stage.close()
+        if stage_path is not None:
+            try:stage_path.unlink(missing_ok=True)
+            except OSError:pass
         if own:client.close()

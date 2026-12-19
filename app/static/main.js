@@ -143,16 +143,16 @@ $('changePasswordForm').onsubmit=async e=>{
 };
 async function loadArtists(){try{const resp=await api('/api/v1/artists?'+new URLSearchParams({query:artistQuery,offset:artistOffset,limit:50}));$('artistList').replaceChildren();for(const artist of resp.items){const btn=document.createElement('button');btn.className='artist-row'+(currentArtist?.id===artist.id?' selected':'');const name=document.createElement('span');name.textContent=artist.name;const info=document.createElement('small');info.textContent=artist.wasp_songs+' songs';btn.append(name,info);btn.onclick=()=>selectArtist(artist.id);$('artistList').append(btn);}$('artistPageLabel').textContent=`Showing ${artistOffset+1}–${artistOffset+resp.items.length}`;$('nextArtist').disabled=resp.items.length<50;$('prevArtist').disabled=artistOffset===0;}catch(e){$('artistList').textContent=e.message;}}
 let timer=null;$('artistQuery').addEventListener('input',()=>{clearTimeout(timer);timer=setTimeout(()=>{artistOffset=0;artistQuery=$('artistQuery').value.trim();loadArtists();},250);});$('nextArtist').onclick=()=>{artistOffset+=50;loadArtists();};$('prevArtist').onclick=()=>{artistOffset=Math.max(0,artistOffset-50);loadArtists();};
-async function selectArtist(id){try{currentArtist=await api('/api/v1/artists/'+encodeURIComponent(id));$('artistEditor').classList.remove('hidden');$('editTitle').textContent=currentArtist.name;$('editSub').textContent=currentArtist.wasp_songs+' WASP songs · '+currentArtist.identity_status+' match';$('sourceName').value=currentArtist.source_name;$('sourceUrl').value=currentArtist.identity_status==='pinned'?currentArtist.source_url:'';$('bio').value=currentArtist.bio;$('bioSource').value=currentArtist.bio_source;$('identityMessage').textContent='';await Promise.all([loadGallery(),loadArtistInfo()]);$('artistEditor').scrollIntoView({behavior:'smooth',block:'start'});}catch(e){alert(e.message);}}
+async function selectArtist(id){try{currentArtist=await api('/api/v1/artists/'+encodeURIComponent(id));$('artistEditor').classList.remove('hidden');$('editTitle').textContent=currentArtist.name;$('editSub').textContent=currentArtist.wasp_songs+' WASP songs · '+currentArtist.identity_status+' match';$('sourceName').value=currentArtist.source_name;$('sourceUrl').value=currentArtist.identity_status==='pinned'?currentArtist.source_url:'';$('bio').value=currentArtist.bio;$('bioSource').value=currentArtist.bio_source;$('identityMessage').textContent='';$('identitySearchName').value=currentArtist.name;$('identityVariantLabel').value=currentArtist.name;await Promise.all([loadGallery(),loadArtistInfo(),loadIdentities()]);$('artistEditor').scrollIntoView({behavior:'smooth',block:'start'});}catch(e){alert(e.message);}}
 async function loadGallery(){const response=await api('/api/v1/artists/'+encodeURIComponent(currentArtist.id)+'/gallery');photos=response.items;galleryViewerArtist=currentArtist.name;$('galleryPreview').replaceChildren();if(!photos.length){$('galleryPreview').textContent='No saved photos for this identity yet. Collection may be queued, blocked or still running.';return;}for(let i=0;i<photos.length;i++){const img=document.createElement('img');img.src=photos[i].url;img.loading='lazy';img.alt='Artist gallery image '+(i+1);const btn=document.createElement('button');btn.className='thumb';btn.append(img);btn.onclick=()=>viewPhoto(i);$('galleryPreview').append(btn);}}
 // Persisted information (not a live Last.fm scrape on every page view).
 function infoElement(tag, text, className=''){
  const e=document.createElement(tag);if(className)e.className=className;if(text!==undefined)e.textContent=String(text);return e;
 }
 function infoSource(section){
- const a=infoElement('a','Last.fm source','info-source');
- try{const u=new URL(section.source_url);if(u.protocol==='https:'&&['www.last.fm','last.fm'].includes(u.hostname)){a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';return a;}}catch{}
- return infoElement('span','Last.fm source','muted small');
+ const a=infoElement('a','Source','info-source');
+ try{const u=new URL(section.source_url);if(u.protocol==='https:'&&['www.last.fm','last.fm','musicbrainz.org','en.wikipedia.org','www.deezer.com'].includes(u.hostname)){a.href=u.href;a.target='_blank';a.rel='noopener noreferrer';a.textContent=u.hostname.includes('last.fm')?'Last.fm source':u.hostname.includes('wikipedia')?'Wikipedia source':u.hostname.includes('musicbrainz')?'MusicBrainz source':'Deezer source';return a;}}catch{}
+ return infoElement('span','Source unavailable','muted small');
 }
 function infoSection(title, section, node){
  const panel=infoElement('section',undefined,'info-bank-section');
@@ -188,10 +188,10 @@ async function loadArtistInfo(){
   const tracks=section.popular_tracks;
   const tracksNode=infoElement('div');
   if(tracks&&tracks.data.length){const list=infoElement('ol',undefined,'info-track-list');
-   for(const track of tracks.data.slice(0,20)){const li=infoElement('li');li.append(infoElement('span',track.name),infoElement('small',Number(track.playcount||0)>0?Number(track.playcount).toLocaleString()+' Last.fm plays':'Ranked on Last.fm','muted'));list.append(li);}tracksNode.append(list);
+   for(const track of tracks.data.slice(0,20)){const li=infoElement('li');li.append(infoElement('span',track.name),infoElement('small',Number(track.playcount||0)>0?Number(track.playcount).toLocaleString()+' Last.fm plays':(tracks.source_url.includes('deezer.com')?'Ranked on Deezer':'Ranked on Last.fm'),'muted'));list.append(li);}tracksNode.append(list);
    tracksNode.append(infoElement('p','WASP will match these against playable HIVE songs and keep HIVE play counts visible.','small muted'));
   }else tracksNode.append(infoElement('p',tracks?'No top tracks returned.':'No top-track rankings saved yet.','small muted'));
-  root.append(infoSection('Popular tracks — Last.fm order',tracks,tracksNode));
+  root.append(infoSection('Popular tracks — saved provider order',tracks,tracksNode));
   const tags=section.tags;
   const tagsNode=infoElement('div',undefined,'info-chips');
   if(tags&&tags.data.length){for(const tag of tags.data.slice(0,30))tagsNode.append(infoElement('span',tag.name,'info-chip'));}
@@ -390,3 +390,157 @@ $('publicPrev').onclick=()=>{publicOffset=Math.max(0,publicOffset-30);loadPublic
 $('publicNext').onclick=()=>{publicOffset+=30;loadPublicArtists();};
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!$('login').classList.contains('hidden'))closeLogin();});
 showPublic();setInterval(()=>{if(token&&!document.hidden&&!$('app').classList.contains('hidden'))refresh();},15000);
+
+
+// v0.1.8: verified artist identities and local, non-destructive catalogue matching.
+async function loadIdentities(){
+ if(!currentArtist)return;
+ const artistId=currentArtist.id;
+ const root=$('identityList');root.replaceChildren(infoElement('p','Reading saved identities…','small muted'));
+ try{
+  const result=await api('/api/v1/artists/'+encodeURIComponent(artistId)+'/identities');
+  if(!currentArtist||currentArtist.id!==artistId)return;
+  root.replaceChildren();
+  if(!result.items.length){root.append(infoElement('p','No verified identity variants yet. Search or enter a provider artist ID to start separating this name.','small muted'));return;}
+  for(const identity of result.items){
+   const item=infoElement('div',undefined,'identity-item');
+   const heading=infoElement('div',undefined,'row between wrap');
+   heading.append(infoElement('strong',identity.label+' — '+(identity.disambiguation||'Verified provider identity')));
+   const collect=infoElement('button','Collect catalogue','primary');collect.type='button';
+   collect.onclick=async()=>{collect.disabled=true;try{await api('/api/admin/identities/'+encodeURIComponent(identity.id)+'/collect',{method:'POST'});$('identityStatus').textContent='Identity catalogue queued with manual priority.';}catch(e){$('identityStatus').textContent=e.message;}finally{collect.disabled=false;}};
+   heading.append(collect);item.append(heading);
+   item.append(infoElement('p',[identity.musicbrainz_id?'MBID: '+identity.musicbrainz_id:'',identity.deezer_artist_id?'Deezer: '+identity.deezer_artist_id:''].filter(Boolean).join(' · '),'small muted'));
+   item.append(infoElement('p',`${identity.recording_count} indexed recordings · ${identity.information_count} saved metadata sections`,'small muted'));
+   root.append(item);
+  }
+ }catch(e){root.replaceChildren(infoElement('p',e.message,'error'));}
+}
+$('identitySearchButton').onclick=async()=>{
+ const root=$('identitySuggestions');root.replaceChildren(infoElement('p','Searching verified catalogues…','small muted'));
+ try{
+  const r=await api('/api/admin/identity/search?'+new URLSearchParams({name:$('identitySearchName').value}));
+  root.replaceChildren();
+  for(const candidate of r.items){
+   const item=infoElement('div',undefined,'identity-item');
+   const label=infoElement('span',candidate.name+' · '+candidate.provider+(candidate.disambiguation?' · '+candidate.disambiguation:''));
+   const choose=infoElement('button','Use this ID');choose.type='button';
+   choose.onclick=()=>{$('identityVariantLabel').value=candidate.name;$('identityVariantDisambiguation').value=candidate.disambiguation||'';$(candidate.provider==='musicbrainz'?'identityMBID':'identityDeezerId').value=candidate.id;$('identityStatus').textContent='Candidate selected; review before saving.';};
+   item.append(label,choose);root.append(item);
+  }
+  if(!r.items.length)root.append(infoElement('p','No matches from the available providers.','small muted'));
+  if(Object.keys(r.errors).length)root.append(infoElement('p','Some providers were unavailable: '+Object.keys(r.errors).join(', '),'small muted'));
+ }catch(e){root.replaceChildren(infoElement('p',e.message,'error'));}
+};
+$('identitySaveButton').onclick=async()=>{
+ if(!currentArtist)return;
+ const payload={label:$('identityVariantLabel').value.trim(),disambiguation:$('identityVariantDisambiguation').value.trim(),
+    musicbrainz_id:$('identityMBID').value.trim(),deezer_artist_id:$('identityDeezerId').value.trim(),lastfm_name:$('identityLastfmName').value.trim()};
+ try{
+  await api('/api/admin/artists/'+encodeURIComponent(currentArtist.id)+'/identities',{method:'POST',body:JSON.stringify(payload)});
+  $('identityStatus').textContent='Verified identity saved. Click Collect catalogue to index its recordings.';
+  await loadIdentities();
+ }catch(e){$('identityStatus').textContent=e.message;}
+};
+function getTrackMatchPayload(){return {track_key:$('identityTrackKey').value.trim(),artist:currentArtist.name,
+  title:$('identityTrackTitle').value.trim(),album:$('identityTrackAlbum').value.trim(),
+  isrc:$('identityISRC').value.trim().toUpperCase(),deezer_track_id:$('identityTrackDeezer').value.trim()};}
+$('identityTrackLookup').onclick=async()=>{
+ const result=$('identityMatchOutput');result.replaceChildren(infoElement('p','Looking up provider recording credits…'));
+ try{
+  const payload=getTrackMatchPayload();
+  const r=await api('/api/admin/identity/lookup-track',{method:'POST',body:JSON.stringify(payload)});
+  result.replaceChildren();
+  for(const recording of r.recordings){
+   const item=infoElement('div',undefined,'identity-item');
+   item.append(infoElement('p',`${recording.provider}: ${recording.title} · ISRC ${recording.isrc||'not provided'}`));
+   for(const artist of recording.artists){
+     const row=infoElement('div',undefined,'row between wrap');
+     row.append(infoElement('span',artist.name+' ('+artist.provider_artist_id+')','small muted'));
+     const select=infoElement('button','Use artist ID');select.type='button';
+     select.onclick=()=>{$('identityVariantLabel').value=artist.name;
+       $(recording.provider==='deezer'?'identityDeezerId':'identityMBID').value=artist.provider_artist_id;
+       $('identityStatus').textContent='Candidate filled. Verify identity before saving.';};
+     row.append(select);item.append(row);
+   }
+   result.append(item);
+  }
+  if(!r.recordings.length)result.append(infoElement('p','No credits could be retrieved. Existing local records remain unchanged.'));
+  if(Object.keys(r.errors).length)result.append(infoElement('p','Provider errors: '+Object.values(r.errors).join('; '),'small muted'));
+ }catch(e){result.replaceChildren(infoElement('p',e.message,'error'));}
+};
+$('identityTrackMatch').onclick=async()=>{
+ if(!currentArtist)return;
+ const root=$('identityMatchOutput');
+ try{
+  const payload=getTrackMatchPayload();
+  const r=await api('/api/admin/artists/'+encodeURIComponent(currentArtist.id)+'/matches',{method:'POST',body:JSON.stringify(payload)});
+  root.replaceChildren(infoElement('p',`${r.status.toUpperCase()} · ${r.confidence}% confidence · ${r.saved?'Saved matching evidence':'Preview only'}`));
+  if(r.reason)root.append(infoElement('p',r.reason,'small muted'));
+  for(const candidate of r.candidates){
+   const item=infoElement('div',undefined,'identity-item');
+   item.append(infoElement('p',`${candidate.label} — ${candidate.disambiguation} (${candidate.confidence}%)`));
+   item.append(infoElement('p',candidate.reasons.join('; '),'small muted'));
+   if(payload.track_key){
+    const approve=infoElement('button','Approve this identity');approve.type='button';
+    approve.onclick=async()=>{
+     if(!confirm(`Approve ${candidate.label} for WASP track ${payload.track_key}? No MP3 files will be modified.`))return;
+     try{await api('/api/admin/artists/'+encodeURIComponent(currentArtist.id)+'/matches/approve',{
+       method:'POST',body:JSON.stringify({track_key:payload.track_key,identity_id:candidate.identity_id})});
+       root.prepend(infoElement('p','Approved; the identity mapping is permanently stored in BioScrapper. WASP integration is still separate.','small muted'));
+     }catch(e){root.prepend(infoElement('p',e.message,'error'));}
+    };
+    item.append(approve);
+   }
+   root.append(item);
+  }
+ }catch(e){root.replaceChildren(infoElement('p',e.message,'error'));}
+};
+
+let identityWaspOffset=0;let identityWaspTotal=0;
+async function loadIdentityWaspTracks(){
+ if(!currentArtist)return;
+ const root=$('identityWaspTracksList');root.replaceChildren(infoElement('p','Matching saved WASP track metadata…','small muted'));
+ try{
+  const r=await api('/api/admin/artists/'+encodeURIComponent(currentArtist.id)+'/wasp-tracks?'+new URLSearchParams({offset:identityWaspOffset,limit:20}));
+  identityWaspTotal=r.total;root.replaceChildren();
+  $('identityWaspTracksPage').textContent=r.total?`Showing ${identityWaspOffset+1}–${identityWaspOffset+r.items.length} of ${r.total}`:'No WASP track snapshot yet';
+  $('identityWaspTracksPrev').disabled=identityWaspOffset===0;
+  $('identityWaspTracksNext').disabled=identityWaspOffset+r.items.length>=r.total;
+  for(const track of r.items){
+   const card=infoElement('div',undefined,'identity-item');
+   card.append(infoElement('strong',track.title));
+   card.append(infoElement('p',(track.album||'Unknown album')+' · '+track.match.status,'small muted'));
+   const matches=track.match.candidates||[];
+   for(const candidate of matches.slice(0,3)){
+    const line=infoElement('div',undefined,'row between wrap');
+    line.append(infoElement('span',candidate.label+' — '+candidate.disambiguation+' ('+candidate.confidence+'%)','small'));
+    if(track.match.status!=='approved'){
+     const action=infoElement('button','Assign');action.type='button';
+     action.onclick=async()=>{
+      if(!confirm(`Assign ${track.title} to ${candidate.label} (${candidate.disambiguation})? WAV/MP3 files are untouched.`))return;
+      try{
+       await api('/api/admin/artists/'+encodeURIComponent(currentArtist.id)+'/matches',{method:'POST',body:JSON.stringify(track.metadata)});
+       await api('/api/admin/artists/'+encodeURIComponent(currentArtist.id)+'/matches/approve',{
+           method:'POST',body:JSON.stringify({track_key:track.track_key,identity_id:candidate.identity_id})});
+       await loadIdentityWaspTracks();
+      }catch(e){$('identityStatus').textContent=e.message;}
+     };line.append(action);
+    }
+    card.append(line);
+   }
+   if(track.match.status==='approved'){
+    const remove=infoElement('button','Remove assignment');remove.type='button';
+    remove.onclick=async()=>{
+     if(!confirm('Remove the saved assignment for '+track.title+'?'))return;
+     try{await api('/api/admin/artists/'+encodeURIComponent(currentArtist.id)+'/matches?'+new URLSearchParams({track_key:track.track_key}),{method:'DELETE'});await loadIdentityWaspTracks();}
+     catch(e){$('identityStatus').textContent=e.message;}
+    };card.append(remove);
+   }
+   root.append(card);
+  }
+  if(!r.items.length)root.append(infoElement('p','Nothing to review. Run a fresh WASP scan from Overview.','small muted'));
+ }catch(e){root.replaceChildren(infoElement('p',e.message,'error'));}
+}
+$('identityWaspTracksLoad').onclick=()=>{identityWaspOffset=0;loadIdentityWaspTracks();};
+$('identityWaspTracksPrev').onclick=()=>{identityWaspOffset=Math.max(0,identityWaspOffset-20);loadIdentityWaspTracks();};
+$('identityWaspTracksNext').onclick=()=>{if(identityWaspOffset+20<identityWaspTotal)identityWaspOffset+=20;loadIdentityWaspTracks();};

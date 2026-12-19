@@ -20,7 +20,11 @@ services:
       - MAX_IMAGES_PER_ARTIST=50
       - MAX_STORAGE_GB=20
       - SOURCE_REQUEST_INTERVAL=2.0
-      # Artist metadata is collected from Last.fm HTML pages; no API key required.
+      # Last.fm HTML remains the preferred source where identity is verified.
+      # Identity-safe fallbacks use MusicBrainz, Wikipedia, Wikidata and Deezer.
+      - MAX_CATALOGUE_RECORDINGS=${MAX_CATALOGUE_RECORDINGS:-1000}
+      - METADATA_CONTACT=${METADATA_CONTACT:-https://github.com/KNDPZ/BioScrapper}
+      # No Last.fm API key is needed.
       # Optional first-boot password. Otherwise generated; inspect container logs.
       # - BIOSCRAPPER_ADMIN_PASSWORD=replace-with-long-random-password
       # Optional public URL for gallery image links when accessed through a reverse proxy.

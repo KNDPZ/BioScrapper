@@ -102,3 +102,13 @@ Last.fm may render artist tags as cover-art tiles rather than `.tag-list` rows. 
 ## v0.1.7 public profile routing
 
 The public artist archive exposes only artists with locally saved current-identity images. Clicking a card opens `/#artist/ARTIST_ID`. Clicking a saved tag filters the archive at `/#tag/URL_ENCODED_TAG` (backed by `GET /api/public/artists?tag=...`). Similar artist names link only if a scraped artist matches exactly and unambiguously. No API key or automatic collection is exposed to public browsers. The public metadata response is read-only and derived from the same persistent `/download/state/bioscrapper.sqlite3` database as the admin panel.
+
+## v0.1.8 Identity registry and metadata fallbacks
+
+- `MAX_CATALOGUE_RECORDINGS`: maximum MusicBrainz recording metadata records fetched for one manually selected identity; defaults to 1000 and accepts 100–2000. Deezer top tracks are limited to 100 per identity and are not a complete discography.
+- `METADATA_CONTACT`: optional contact URL or email in MusicBrainz API User-Agent; default `https://github.com/KNDPZ/BioScrapper`. No Last.fm API key is needed.
+- External fallback sources: Last.fm HTML (only for explicitly pinned or MBID-verifiable identities), MusicBrainz artist and recordings JSON, identity-linked English Wikipedia summaries, verified Wikidata entity descriptions, and Deezer artist top/related tracks. The existing WASP player and its own metadata providers are not changed.
+- `artist_identities`, `identity_information`, `identity_recordings`, `track_identity_matches` and `wasp_track_evidence` tables are added without altering earlier artist/photo/credentials tables.
+- Artist identity changes and approved per-track assignments are stored permanently under `/download/state` (not in MP3 tags). Back up this directory before deploying the new Docker image.
+- WASP public `/api/tracks` typically lacks ISRC and Deezer track IDs; title/album results stay review-only. Future WASP builds can supply verified metadata IDs through BioScrapper's read-only resolver.
+- Existing volume and Portainer stack variable `BIOSCRAPPER_DOWNLOAD_HOST` are unchanged; both YAML files still use it.
